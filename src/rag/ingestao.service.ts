@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { extname, join, parse } from "node:path";
@@ -27,7 +27,7 @@ export class IngestaoService {
       catalogoAnterior.map((item) => [item.origem, item]),
     );
 
-    const nomes = (await readdir(this.diretorioFontes)).sort();
+    const nomes = await this.listarFontes();
     const documentos: DocumentoCatalogado[] = [];
     const trechos: TrechoDocumento[] = [];
     const erros: ResultadoIngestao["erros"] = [];
@@ -106,6 +106,25 @@ export class IngestaoService {
         processadoEm: item.processadoEm,
       })),
     };
+  }
+
+  private async listarFontes(): Promise<string[]> {
+    try {
+      return (await readdir(this.diretorioFontes)).sort();
+    } catch (erro: unknown) {
+      const codigo =
+        erro instanceof Error && "code" in erro
+          ? (erro as NodeJS.ErrnoException).code
+          : undefined;
+
+      if (codigo === "ENOENT" || codigo === "ENOTDIR") {
+        throw new ServiceUnavailableException(
+          "Diretório de fontes indisponível",
+        );
+      }
+
+      throw new ServiceUnavailableException("Não foi possível ler as fontes");
+    }
   }
 
   private normalizar(texto: string): string {
