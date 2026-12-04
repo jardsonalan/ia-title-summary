@@ -26,3 +26,14 @@ export interface ResultadoIngestao {
     mensagem: string;
   }>;
 }
+
+export interface ResultadoVetorizacao {
+  documentosProcessados: number;
+  trechosProcessados: number;
+  erros: Array<{ trechoId: string; mensagem: string }>;
+}
+
+export interface RespostaEmbeddingOllama {
+  model: string;
+  embeddings: number[][];
+}
