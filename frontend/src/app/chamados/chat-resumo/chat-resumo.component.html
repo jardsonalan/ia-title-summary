@@ -1,128 +1,277 @@
-<section class="chat" aria-label="Resumo de chamados">
-  <header class="topo">
-    <div>
-      <h1>Resumo de chamados</h1>
-      <p>Cole o texto. A leitura da fila mostra o título, o resumo e até três pontos explícitos.</p>
-    </div>
-  </header>
-
-  <ol class="historico">
-    @if (turnos().length === 0) {
-      <li class="vazio">
-        <p class="vazio-titulo">Comece por um chamado</p>
+<section class="layout" aria-label="Resumo de chamados">
+  <section class="chat">
+    <header class="topo">
+      <div>
+        <h1>Resumo de chamados</h1>
         <p>
-          O resultado só usa o que está escrito no texto. Se faltar informação, a resposta pede
-          revisão humana.
+          Cole o texto. A IA propõe título e resumo. O atendente confirma, corrige
+          ou rejeita — nada é aprovado automaticamente.
         </p>
-        <div class="exemplos" role="group" aria-label="Exemplos de chamado">
-          @for (exemplo of exemplos; track exemplo.rotulo) {
-            <button type="button" (click)="preencher(exemplo.texto)">
-              {{ exemplo.rotulo }}
-            </button>
-          }
-        </div>
-      </li>
-    }
+      </div>
+    </header>
 
-    @for (turno of turnos(); track turno.id) {
-      <li class="turno">
-        <article class="chamado">
-          <p class="papel">Chamado</p>
-          @if (turno.texto.length > 280) {
-            <details>
-              <summary>Ver texto completo</summary>
+    <ol class="historico">
+      @if (turnos().length === 0) {
+        <li class="vazio">
+          <p class="vazio-titulo">Comece por um chamado</p>
+          <p>
+            O resultado só usa o que está escrito no texto. Se faltar informação,
+            a resposta pede revisão humana.
+          </p>
+          <div class="exemplos" role="group" aria-label="Exemplos de chamado">
+            @for (exemplo of exemplos; track exemplo.rotulo) {
+              <button type="button" (click)="preencher(exemplo.texto)">
+                {{ exemplo.rotulo }}
+              </button>
+            }
+          </div>
+        </li>
+      }
+
+      @for (turno of turnos(); track turno.id) {
+        <li class="turno">
+          <article class="chamado">
+            <p class="papel">Chamado</p>
+            @if (turno.texto.length > 280) {
+              <details>
+                <summary>Ver texto completo</summary>
+                <p class="texto">{{ turno.texto }}</p>
+              </details>
+            } @else {
               <p class="texto">{{ turno.texto }}</p>
-            </details>
-          } @else {
-            <p class="texto">{{ turno.texto }}</p>
-          }
-        </article>
-
-        <article
-          class="cartao"
-          [attr.aria-busy]="turno.status === 'loading'"
-          aria-live="polite"
-        >
-          @switch (turno.status) {
-            @case ('loading') {
-              <p class="selo espera">
-                <span class="spinner" aria-hidden="true"></span>
-                Gerando título e resumo
-              </p>
             }
-            @case ('cancelled') {
-              <p class="selo">Envio cancelado</p>
-              <button type="button" class="secundario" (click)="preencher(turno.texto)">
-                Restaurar texto
-              </button>
-            }
-            @case ('error') {
-              <p class="selo perigo">Não foi possível resumir</p>
-              <p class="erro">{{ turno.erro }}</p>
-              <button type="button" class="secundario" (click)="preencher(turno.texto)">
-                Editar e tentar de novo
-              </button>
-            }
-            @case ('done') {
-              @if (turno.resumo) {
-                @if (turno.resumo.revisaoHumana) {
-                  <p class="selo alerta">Precisa de revisão humana</p>
-                } @else {
-                  <p class="selo ok">Leitura pronta</p>
-                }
+          </article>
 
-                <h2>{{ turno.resumo.titulo }}</h2>
-                <p class="texto">{{ turno.resumo.resumo }}</p>
+          <article
+            class="cartao"
+            [attr.aria-busy]="turno.status === 'loading' || turno.revisando"
+            aria-live="polite"
+          >
+            @switch (turno.status) {
+              @case ('loading') {
+                <p class="selo espera">
+                  <span class="spinner" aria-hidden="true"></span>
+                  Gerando título e resumo
+                </p>
+              }
+              @case ('cancelled') {
+                <p class="selo">Envio cancelado</p>
+                <button type="button" class="secundario" (click)="preencher(turno.texto)">
+                  Restaurar texto
+                </button>
+              }
+              @case ('error') {
+                <p class="selo perigo">Não foi possível resumir</p>
+                <p class="erro">{{ turno.erro }}</p>
+                <button type="button" class="secundario" (click)="preencher(turno.texto)">
+                  Editar e tentar de novo
+                </button>
+              }
+              @case ('done') {
+                @if (turno.registro; as reg) {
+                  @if (reg.status === 'proposto' && reg.propostaIa.revisaoHumana) {
+                    <p class="selo alerta">Precisa de revisão humana</p>
+                  } @else if (reg.status === 'proposto') {
+                    <p class="selo">Proposta da IA — aguardando atendente</p>
+                  } @else if (reg.status === 'aprovado') {
+                    <p class="selo ok">Aprovado pelo atendente</p>
+                  } @else {
+                    <p class="selo perigo">Rejeitado</p>
+                  }
 
-                <h3>Pontos importantes</h3>
-                @if (turno.resumo.pontosImportantes.length === 0) {
-                  <p class="estado">Nenhum ponto explícito no texto.</p>
-                } @else {
-                  <ol class="pontos">
-                    @for (ponto of turno.resumo.pontosImportantes; track $index) {
-                      <li>{{ ponto }}</li>
+                  @if (!turno.editando) {
+                    <h2>
+                      {{
+                        reg.resultadoFinal?.titulo ?? reg.propostaIa.titulo
+                      }}
+                    </h2>
+                    <p class="texto">
+                      {{
+                        reg.resultadoFinal?.resumo ?? reg.propostaIa.resumo
+                      }}
+                    </p>
+
+                    <h3>Pontos importantes</h3>
+                    @if (
+                      (reg.resultadoFinal?.pontosImportantes ??
+                        reg.propostaIa.pontosImportantes
+                      ).length === 0
+                    ) {
+                      <p class="estado">Nenhum ponto explícito no texto.</p>
+                    } @else {
+                      <ol class="pontos">
+                        @for (
+                          ponto of reg.resultadoFinal?.pontosImportantes ??
+                            reg.propostaIa.pontosImportantes;
+                          track $index
+                        ) {
+                          <li>{{ ponto }}</li>
+                        }
+                      </ol>
                     }
-                  </ol>
-                }
+                  } @else {
+                    <label class="campo-edicao">
+                      Título
+                      <input
+                        [(ngModel)]="turno.rascunhoTitulo"
+                        maxlength="80"
+                        [disabled]="turno.revisando"
+                      />
+                    </label>
+                    <label class="campo-edicao">
+                      Resumo
+                      <textarea
+                        [(ngModel)]="turno.rascunhoResumo"
+                        maxlength="300"
+                        rows="3"
+                        [disabled]="turno.revisando"
+                      ></textarea>
+                    </label>
+                    <label class="campo-edicao">
+                      Pontos (um por linha, máx. 3)
+                      <textarea
+                        [(ngModel)]="turno.rascunhoPontos"
+                        rows="3"
+                        [disabled]="turno.revisando"
+                      ></textarea>
+                    </label>
+                  }
 
-                <p class="modelo">Gerado por {{ turno.resumo.modelo }}</p>
+                  <p class="modelo">
+                    Gerado por {{ reg.propostaIa.modelo }}
+                    @if (reg.revisadoPor) {
+                      · revisado por {{ reg.revisadoPor }}
+                    }
+                  </p>
+
+                  @if (turno.erro) {
+                    <p class="erro">{{ turno.erro }}</p>
+                  }
+
+                  @if (reg.status === 'proposto') {
+                    <div class="acoes-revisao">
+                      @if (!turno.editando) {
+                        <button
+                          type="button"
+                          class="primario"
+                          [disabled]="turno.revisando"
+                          (click)="confirmar(turno.id)"
+                        >
+                          Confirmar proposta
+                        </button>
+                        <button
+                          type="button"
+                          class="secundario"
+                          [disabled]="turno.revisando"
+                          (click)="abrirEdicao(turno.id)"
+                        >
+                          Corrigir
+                        </button>
+                        <button
+                          type="button"
+                          class="secundario"
+                          [disabled]="turno.revisando"
+                          (click)="rejeitar(turno.id)"
+                        >
+                          Rejeitar
+                        </button>
+                      } @else {
+                        <button
+                          type="button"
+                          class="primario"
+                          [disabled]="turno.revisando"
+                          (click)="salvarCorrecao(turno.id)"
+                        >
+                          Salvar correção
+                        </button>
+                        <button
+                          type="button"
+                          class="secundario"
+                          [disabled]="turno.revisando"
+                          (click)="cancelarEdicao(turno.id)"
+                        >
+                          Cancelar edição
+                        </button>
+                      }
+                    </div>
+                  }
+
+                  @if (reg.status === 'rejeitado' && reg.motivoRejeicao) {
+                    <p class="estado">Motivo: {{ reg.motivoRejeicao }}</p>
+                  }
+                }
               }
             }
+          </article>
+        </li>
+      }
+      <li #fim></li>
+    </ol>
+
+    <form class="composer" (ngSubmit)="enviar()">
+      <label for="texto">Texto do chamado</label>
+      <textarea
+        #campo
+        id="texto"
+        name="texto"
+        [(ngModel)]="texto"
+        maxlength="2000"
+        rows="4"
+        required
+        [disabled]="enviando()"
+        placeholder="Cole aqui o relato do chamado"
+        (keydown)="aoTeclar($event)"
+      ></textarea>
+
+      <div class="barra">
+        <p class="contador" [class.perto]="texto.length >= 1800">
+          {{ texto.length }} / 2000
+          <span class="atalho">Ctrl + Enter envia</span>
+        </p>
+        <div class="acoes">
+          @if (enviando()) {
+            <button type="button" class="secundario" (click)="cancelar()">
+              Cancelar
+            </button>
           }
-        </article>
-      </li>
-    }
-    <li #fim></li>
-  </ol>
-
-  <form class="composer" (ngSubmit)="enviar()">
-    <label for="texto">Texto do chamado</label>
-    <textarea
-      #campo
-      id="texto"
-      name="texto"
-      [(ngModel)]="texto"
-      maxlength="2000"
-      rows="4"
-      required
-      [disabled]="enviando()"
-      placeholder="Cole aqui o relato do chamado"
-      (keydown)="aoTeclar($event)"
-    ></textarea>
-
-    <div class="barra">
-      <p class="contador" [class.perto]="texto.length >= 1800">
-        {{ texto.length }} / 2000
-        <span class="atalho">Ctrl + Enter envia</span>
-      </p>
-      <div class="acoes">
-        @if (enviando()) {
-          <button type="button" class="secundario" (click)="cancelar()">Cancelar</button>
-        }
-        <button type="submit" class="primario" [disabled]="enviando() || texto.trim().length === 0">
-          Resumir chamado
-        </button>
+          <button
+            type="submit"
+            class="primario"
+            [disabled]="enviando() || texto.trim().length === 0"
+          >
+            Resumir chamado
+          </button>
+        </div>
       </div>
-    </div>
-  </form>
+    </form>
+  </section>
+
+  <aside class="painel-historico" aria-label="Registros anteriores">
+    <header>
+      <h2>Registros</h2>
+      <button type="button" class="secundario" (click)="carregarHistorico()">
+        Atualizar
+      </button>
+    </header>
+
+    @if (erroHistorico()) {
+      <p class="erro">{{ erroHistorico() }}</p>
+    } @else if (historico().length === 0) {
+      <p class="estado">Nenhum registro nesta execução do backend.</p>
+    } @else {
+      <ul>
+        @for (item of historico(); track item.id) {
+          <li>
+            <p class="papel">{{ item.status }}</p>
+            <p class="texto">
+              {{
+                item.resultadoFinal?.titulo ?? item.propostaIa.titulo
+              }}
+            </p>
+            <p class="modelo">{{ item.criadoEm }}</p>
+          </li>
+        }
+      </ul>
+    }
+  </aside>
 </section>

@@ -40,16 +40,10 @@ function lerPontos(valor: unknown): string[] | null {
   return pontos;
 }
 
-export function interpretarResumo(resposta: string): ResumoChamado | null {
-  let bruto: unknown;
-
-  try {
-    bruto = JSON.parse(resposta.trim()) as unknown;
-  } catch {
-    return null;
-  }
-
-  const dados = bruto as Record<string, unknown>;
+/** Valida campos já parseados (IA ou correção humana). */
+export function validarCamposResumo(
+  dados: Record<string, unknown>,
+): ResumoChamado | null {
   const titulo = textoLimitado(dados.titulo, 1, 80);
   const resumo = textoLimitado(dados.resumo, 40, 300);
   const pontosImportantes = lerPontos(dados.pontosImportantes);
@@ -68,4 +62,20 @@ export function interpretarResumo(resposta: string): ResumoChamado | null {
     pontosImportantes,
     revisaoHumana: dados.revisaoHumana,
   };
+}
+
+export function interpretarResumo(resposta: string): ResumoChamado | null {
+  let bruto: unknown;
+
+  try {
+    bruto = JSON.parse(resposta.trim()) as unknown;
+  } catch {
+    return null;
+  }
+
+  if (typeof bruto !== "object" || bruto === null || Array.isArray(bruto)) {
+    return null;
+  }
+
+  return validarCamposResumo(bruto as Record<string, unknown>);
 }

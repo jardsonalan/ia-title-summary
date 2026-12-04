@@ -1,5 +1,6 @@
 import { Test } from "@nestjs/testing";
 import { MODELO_PROVIDER } from "../ia/providers/modelo.provider";
+import { ChamadosRepository } from "./chamados.repository";
 import { ChamadosService } from "./chamados.service";
 
 describe("ChamadosService", () => {
@@ -12,6 +13,7 @@ describe("ChamadosService", () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         ChamadosService,
+        ChamadosRepository,
         {
           provide: MODELO_PROVIDER,
           useValue: { gerar },
@@ -54,6 +56,7 @@ describe("ChamadosService", () => {
       "categoria inválida",
     );
   });
+
   it("devolve o resumo quando o modelo cumpre o contrato", async () => {
     gerar.mockResolvedValue({
       resposta: JSON.stringify({
@@ -71,9 +74,12 @@ describe("ChamadosService", () => {
         "Não consigo emitir a segunda via do boleto no portal do aluno.",
       ),
     ).resolves.toMatchObject({
-      titulo: "Segunda via do boleto indisponível",
-      revisaoHumana: false,
-      modelo: "modelo-controlado",
+      status: "proposto",
+      propostaIa: {
+        titulo: "Segunda via do boleto indisponível",
+        revisaoHumana: false,
+        modelo: "modelo-controlado",
+      },
     });
   });
 
@@ -103,7 +109,8 @@ describe("ChamadosService", () => {
     });
 
     await expect(service.resumir("Preciso de ajuda.")).resolves.toMatchObject({
-      revisaoHumana: true,
+      status: "proposto",
+      propostaIa: { revisaoHumana: true },
     });
   });
 
