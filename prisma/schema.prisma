@@ -1,0 +1,138 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PapelUsuario {
+  SOLICITANTE
+  ATENDENTE
+}
+
+enum StatusChamado {
+  PROPOSTO
+  APROVADO
+  REJEITADO
+}
+
+enum AcaoRevisao {
+  CONFIRMAR
+  CORRIGIR
+  REJEITAR
+}
+
+enum OperacaoIa {
+  RESUMIR
+  CLASSIFICAR
+}
+
+enum ResultadoExecucao {
+  VALIDO
+  FORA_DO_CONTRATO
+  TIMEOUT
+  INDISPONIVEL
+  ERRO
+}
+
+enum EtapaFalha {
+  ENTRADA
+  INFERENCIA
+  VALIDACAO
+  PERSISTENCIA
+}
+
+model Usuario {
+  id       String       @id @default(uuid()) @db.Uuid
+  nome     String       @db.VarChar(120)
+  email    String       @unique @db.VarChar(160)
+  papel    PapelUsuario @default(SOLICITANTE)
+  criadoEm DateTime     @default(now()) @db.Timestamptz
+
+  chamados Chamado[]
+  revisoes Revisao[]
+
+  @@map("usuarios")
+}
+
+model Chamado {
+  id            String        @id @default(uuid()) @db.Uuid
+  solicitanteId String        @db.Uuid
+  textoOriginal String        @db.VarChar(2000)
+  status        StatusChamado @default(PROPOSTO)
+
+  tituloFinal    String?  @db.VarChar(80)
+  resumoFinal    String?  @db.VarChar(300)
+  pontosFinais   String[] @default([])
+  motivoRejeicao String?  @db.VarChar(500)
+
+  criadoEm     DateTime @default(now()) @db.Timestamptz
+  atualizadoEm DateTime @updatedAt @db.Timestamptz
+
+  solicitante Usuario      @relation(fields: [solicitanteId], references: [id], onDelete: Restrict)
+  propostas   PropostaIa[]
+  revisoes    Revisao[]
+
+  @@index([solicitanteId, criadoEm(sort: Desc)])
+  @@index([status])
+  @@map("chamados")
+}
+
+model PropostaIa {
+  id                String   @id @default(uuid()) @db.Uuid
+  chamadoId         String   @db.Uuid
+  execucaoId        String   @unique @db.Uuid
+  titulo            String   @db.VarChar(80)
+  resumo            String   @db.VarChar(300)
+  pontosImportantes String[] @default([])
+  revisaoHumana     Boolean
+  criadoEm          DateTime @default(now()) @db.Timestamptz
+
+  chamado  Chamado    @relation(fields: [chamadoId], references: [id], onDelete: Restrict)
+  execucao ExecucaoIa @relation(fields: [execucaoId], references: [id], onDelete: Restrict)
+  revisoes Revisao[]
+
+  @@index([chamadoId])
+  @@map("propostas_ia")
+}
+
+model Revisao {
+  id              String      @id @default(uuid()) @db.Uuid
+  chamadoId       String      @db.Uuid
+  propostaId      String      @db.Uuid
+  revisorId       String      @db.Uuid
+  acao            AcaoRevisao
+  camposAlterados String[]    @default([]) // ex.: ["titulo", "resumo"]
+  motivo          String?     @db.VarChar(500)
+  criadoEm        DateTime    @default(now()) @db.Timestamptz
+
+  chamado  Chamado    @relation(fields: [chamadoId], references: [id], onDelete: Restrict)
+  proposta PropostaIa @relation(fields: [propostaId], references: [id], onDelete: Restrict)
+  revisor  Usuario    @relation(fields: [revisorId], references: [id], onDelete: Restrict)
+
+  @@index([chamadoId, criadoEm])
+  @@map("revisoes")
+}
+
+model ExecucaoIa {
+  id            String            @id @default(uuid()) @db.Uuid
+  operacao      OperacaoIa
+  modelo        String?           @db.VarChar(80)
+  promptVersao  String            @db.VarChar(40)
+  duracaoMs     Int?
+  tokensEntrada Int?
+  tokensSaida   Int?
+  resultado     ResultadoExecucao
+  etapaFalha    EtapaFalha?
+  categoriaErro String?           @db.VarChar(60)
+  criadoEm      DateTime          @default(now()) @db.Timestamptz
+
+  proposta PropostaIa?
+
+  @@index([operacao, criadoEm])
+  @@index([resultado])
+  @@map("execucoes_ia")
+}

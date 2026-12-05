@@ -19,6 +19,7 @@ async function bootstrap() {
     allowedHeaders: ['Content-Type', 'X-Papel'],
   });
 
+  app.enableShutdownHooks();
   await app.listen(process.env.PORT ?? 3000);
 }
 
