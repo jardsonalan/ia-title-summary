@@ -2,9 +2,9 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     environment:
-      POSTGRES_DB: topicos
-      POSTGRES_USER: topicos
-      POSTGRES_PASSWORD: topicos_dev
+      POSTGRES_DB: ${POSTGRES_DB:-topicos}
+      POSTGRES_USER: ${POSTGRES_USER:-topicos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-topicos_dev}
     ports:
       - "5000:5432"
     volumes:
@@ -35,7 +35,7 @@ services:
     build:
       context: .
     container_name: backend
-    command: npm run start
+    command: sh -c "npx prisma migrate deploy && npm run start"
     ports:
       - "3000:3000"
     environment:

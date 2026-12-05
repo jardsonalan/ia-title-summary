@@ -21,3 +21,5 @@ treinamento/.cache/
 !.vscode/extensions.json
 
 /src/generated/prisma
+.agents/
+skills-lock.json
