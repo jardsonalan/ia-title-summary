@@ -136,3 +136,31 @@ model ExecucaoIa {
   @@index([resultado])
   @@map("execucoes_ia")
 }
+
+model RagDocumento {
+  id           String   @id @db.VarChar(64)
+  titulo       String
+  origem       String   @unique
+  checksum     String?  @db.VarChar(64)
+  processadoEm DateTime @default(now()) @map("processado_em") @db.Timestamptz
+
+  trechos RagTrecho[]
+
+  @@map("rag_documentos")
+}
+
+model RagTrecho {
+  id              String                   @id @db.VarChar(96)
+  documentoId     String                   @map("documento_id") @db.VarChar(64)
+  ordem           Int
+  texto           String
+  origem          String
+  modeloEmbedding String                   @map("modelo_embedding")
+  embedding       Unsupported("vector(768)")
+  vetorizadoEm    DateTime                 @default(now()) @map("vetorizado_em") @db.Timestamptz
+
+  documento RagDocumento @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+
+  @@unique([documentoId, ordem])
+  @@map("rag_trechos")
+}
