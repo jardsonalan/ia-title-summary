@@ -8,13 +8,13 @@ import {
 import { ConfigService } from "@nestjs/config";
 import axios from "axios";
 import {
+  AnalisarArquivoInput,
+  AnalisarArquivoOutput,
+  ConversarInput,
   GerarRespostaInput,
   GerarRespostaOutput,
   GerarStreamInput,
   ModeloProvider,
-  ConversarInput,
-  AnalisarArquivoInput,
-  AnalisarArquivoOutput,
 } from "./modelo.provider";
 
 interface OllamaChatResponse {
@@ -162,6 +162,8 @@ export class OllamaProvider implements ModeloProvider {
             },
           ],
           stream: false,
+          options: { temperature: 0.2 },
+          ...(input.formato ? { format: input.formato } : {}),
         },
         { timeout },
       );

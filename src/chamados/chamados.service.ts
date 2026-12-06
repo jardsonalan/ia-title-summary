@@ -22,14 +22,14 @@ import {
   type ModeloProvider,
 } from "../ia/providers/modelo.provider";
 import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
-import { isChamadoCategoria, type ChamadoCategoria } from "./chamado.categoria";
 import type { RegistroChamadoResumo } from "./chamado-resumo.types";
+import { isChamadoCategoria, type ChamadoCategoria } from "./chamado.categoria";
 import { ChamadosRepository, type ResultadoFinal } from "./chamados.repository";
 import { buildClassificacaoPrompt } from "./classificacao.prompt";
 import { CorrigirResumoDto } from "./dto/corrigir-resumo.dto";
-import { assertPodeRevisar } from "./revisao.policy";
 import { interpretarResumo, validarCamposResumo } from "./resumo.chamado";
 import { buildResumoPrompt, RESUMO_PROMPT_VERSAO } from "./resumo.prompt";
+import { assertPodeRevisar } from "./revisao.policy";
 
 export interface ClassificacaoResultado {
   texto: string;
@@ -92,6 +92,20 @@ export class ChamadosService {
     try {
       resultado = await this.modelo.gerar({
         mensagem: buildResumoPrompt(texto),
+        formato: {
+          type: "object",
+          properties: {
+            titulo: { type: "string" },
+            resumo: { type: "string" },
+            pontosImportantes: {
+              type: "array",
+              items: { type: "string" },
+            },
+            revisaoHumana: { type: "boolean" },
+          },
+          required: ["titulo", "resumo", "pontosImportantes", "revisaoHumana"],
+          additionalProperties: false,
+        },
       });
     } catch (erro) {
       await this.repository.registrarExecucao({

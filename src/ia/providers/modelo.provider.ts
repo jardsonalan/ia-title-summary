@@ -1,4 +1,4 @@
-export type ModeloRole = 'system' | 'user' | 'assistant';
+export type ModeloRole = "system" | "user" | "assistant";
 
 export interface ModeloMensagem {
   role: ModeloRole;
@@ -11,6 +11,7 @@ export interface ConversarInput {
 
 export interface GerarRespostaInput {
   mensagem: string;
+  formato?: "json" | Record<string, unknown>;
 }
 
 export interface GerarRespostaOutput {
@@ -40,7 +41,7 @@ export abstract class OllamaProvider {
   abstract analisarArquivo(
     input: AnalisarArquivoInput,
   ): Promise<AnalisarArquivoOutput>;
-  
+
   abstract conversar(input: ConversarInput): Promise<GerarRespostaOutput>;
 }
 
@@ -57,4 +58,4 @@ export interface AnalisarArquivoOutput {
   tokensSaida?: number;
 }
 
-export const MODELO_PROVIDER = Symbol('MODELO_PROVIDER');
+export const MODELO_PROVIDER = Symbol("MODELO_PROVIDER");
