@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, computed, signal } from '@angular/core';
 
 export interface ResumoChamado {
   titulo: string;
@@ -12,6 +12,7 @@ export type StatusChamadoResumo = 'proposto' | 'aprovado' | 'rejeitado';
 
 export interface RegistroChamadoResumo {
   id: string;
+  solicitanteId: string;
   textoOriginal: string;
   propostaIa: ResumoChamado;
   resultadoFinal: {
@@ -26,73 +27,91 @@ export interface RegistroChamadoResumo {
   atualizadoEm: string;
 }
 
-const BASE = 'http://localhost:3000/chamados';
-const PAPEL_ATENDENTE = 'atendente';
+export interface UsuarioDemo {
+  id: string;
+  nome: string;
+  papel: 'SOLICITANTE' | 'ATENDENTE';
+}
+
+const API = 'http://localhost:3000'; // mover para environment.ts
+const BASE = `${API}/chamados`;
+const CHAVE_USUARIO = 'usuarioId';
 
 @Injectable({ providedIn: 'root' })
 export class ChamadosService {
-  async resumir(
-    texto: string,
-    signal: AbortSignal,
-  ): Promise<RegistroChamadoResumo> {
+  readonly usuarios = signal<UsuarioDemo[]>([]);
+  readonly usuarioId = signal<string | null>(localStorage.getItem(CHAVE_USUARIO));
+  readonly usuario = computed(() => this.usuarios().find((u) => u.id === this.usuarioId()) ?? null);
+  /** Só controla a interface; quem decide é o backend. */
+  readonly ehAtendente = computed(() => this.usuario()?.papel === 'ATENDENTE');
+
+  async carregarUsuarios(): Promise<void> {
+    const response = await fetch(`${API}/usuarios/demo`);
+    if (!response.ok) throw new Error(await mensagemDeErro(response));
+
+    const usuarios = (await response.json()) as UsuarioDemo[];
+    this.usuarios.set(usuarios);
+
+    if (!usuarios.some((u) => u.id === this.usuarioId())) {
+      this.selecionarUsuario(usuarios[0]?.id ?? null);
+    }
+  }
+
+  selecionarUsuario(id: string | null): void {
+    this.usuarioId.set(id);
+    if (id) localStorage.setItem(CHAVE_USUARIO, id);
+    else localStorage.removeItem(CHAVE_USUARIO);
+  }
+
+  async resumir(texto: string, signal: AbortSignal): Promise<RegistroChamadoResumo> {
     const response = await fetch(`${BASE}/resumir`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.headers(),
       body: JSON.stringify({ texto }),
       signal,
     });
-
-    if (!response.ok) {
-      throw new Error(await mensagemDeErro(response));
-    }
-
-    return (await response.json()) as RegistroChamadoResumo;
+    return this.lerRegistro(response);
   }
 
   async listar(): Promise<RegistroChamadoResumo[]> {
-    const response = await fetch(BASE);
-    if (!response.ok) {
-      throw new Error(await mensagemDeErro(response));
-    }
+    const response = await fetch(BASE, { headers: this.headers() });
+    if (!response.ok) throw new Error(await mensagemDeErro(response));
     return (await response.json()) as RegistroChamadoResumo[];
   }
 
-  async confirmar(id: string): Promise<RegistroChamadoResumo> {
+  confirmar(id: string): Promise<RegistroChamadoResumo> {
     return this.patch(`${BASE}/${id}/confirmar`);
   }
 
-  async corrigir(
+  corrigir(
     id: string,
-    body: {
-      titulo: string;
-      resumo: string;
-      pontosImportantes: string[];
-    },
+    body: { titulo: string; resumo: string; pontosImportantes: string[] },
   ): Promise<RegistroChamadoResumo> {
     return this.patch(`${BASE}/${id}/corrigir`, body);
   }
 
-  async rejeitar(id: string, motivo?: string): Promise<RegistroChamadoResumo> {
+  rejeitar(id: string, motivo?: string): Promise<RegistroChamadoResumo> {
     return this.patch(`${BASE}/${id}/rejeitar`, { motivo });
   }
 
-  private async patch(
-    url: string,
-    body?: unknown,
-  ): Promise<RegistroChamadoResumo> {
+  private headers(): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      'X-Usuario-Id': this.usuarioId() ?? '',
+    };
+  }
+
+  private async patch(url: string, body?: unknown): Promise<RegistroChamadoResumo> {
     const response = await fetch(url, {
       method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Papel': PAPEL_ATENDENTE,
-      },
+      headers: this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    return this.lerRegistro(response);
+  }
 
-    if (!response.ok) {
-      throw new Error(await mensagemDeErro(response));
-    }
-
+  private async lerRegistro(response: Response): Promise<RegistroChamadoResumo> {
+    if (!response.ok) throw new Error(await mensagemDeErro(response));
     return (await response.json()) as RegistroChamadoResumo;
   }
 }
@@ -101,13 +120,8 @@ async function mensagemDeErro(response: Response): Promise<string> {
   const body = await response.json().catch(() => null);
   const message = body?.message;
 
-  if (Array.isArray(message)) {
-    return message.join(' ');
-  }
-
-  if (typeof message === 'string' && message.trim()) {
-    return message;
-  }
+  if (Array.isArray(message)) return message.join(' ');
+  if (typeof message === 'string' && message.trim()) return message;
 
   return `Falha na API de chamados: HTTP ${response.status}`;
 }

@@ -1,9 +1,6 @@
 import { Component, ElementRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import {
-  ChamadosService,
-  RegistroChamadoResumo,
-} from '../chamados.service';
+import { ChamadosService, RegistroChamadoResumo } from '../chamados.service';
 
 interface Turno {
   id: number;
@@ -31,7 +28,7 @@ interface Exemplo {
   styleUrl: './chat-resumo.component.css',
 })
 export class ChatResumoComponent implements OnInit {
-  private readonly chamados = inject(ChamadosService);
+  protected readonly chamados = inject(ChamadosService);
   private readonly fim = viewChild<ElementRef<HTMLElement>>('fim');
   private readonly campo = viewChild<ElementRef<HTMLTextAreaElement>>('campo');
   private abortController?: AbortController;
@@ -59,8 +56,9 @@ export class ChatResumoComponent implements OnInit {
   readonly historico = signal<RegistroChamadoResumo[]>([]);
   readonly erroHistorico = signal<string | null>(null);
 
-  ngOnInit(): void {
-    void this.carregarHistorico();
+  async ngOnInit() {
+    await this.chamados.carregarUsuarios();
+    await this.carregarHistorico();
   }
 
   async carregarHistorico(): Promise<void> {
@@ -68,9 +66,7 @@ export class ChatResumoComponent implements OnInit {
       this.historico.set(await this.chamados.listar());
       this.erroHistorico.set(null);
     } catch (error) {
-      this.erroHistorico.set(
-        error instanceof Error ? error.message : 'Falha ao listar registros',
-      );
+      this.erroHistorico.set(error instanceof Error ? error.message : 'Falha ao listar registros');
     }
   }
 
@@ -98,10 +94,7 @@ export class ChatResumoComponent implements OnInit {
     this.rolarParaOFim();
 
     try {
-      const registro = await this.chamados.resumir(
-        texto,
-        this.abortController.signal,
-      );
+      const registro = await this.chamados.resumir(texto, this.abortController.signal);
       this.atualizar(id, {
         status: 'done',
         registro,
@@ -116,9 +109,7 @@ export class ChatResumoComponent implements OnInit {
         this.atualizar(id, { status: 'cancelled' });
       } else {
         const mensagem =
-          error instanceof Error
-            ? error.message
-            : 'Não foi possível resumir o chamado.';
+          error instanceof Error ? error.message : 'Não foi possível resumir o chamado.';
         this.atualizar(id, { status: 'error', erro: mensagem });
       }
     } finally {

@@ -4,10 +4,21 @@
       <div>
         <h1>Resumo de chamados</h1>
         <p>
-          Cole o texto. A IA propõe título e resumo. O atendente confirma, corrige
-          ou rejeita — nada é aprovado automaticamente.
+          Cole o texto. A IA propõe título e resumo. O atendente confirma, corrige ou rejeita — nada
+          é aprovado automaticamente.
         </p>
       </div>
+      <label
+        >Atuar como
+        <select
+          [value]="chamados.usuarioId()"
+          (change)="chamados.selecionarUsuario($any($event.target).value); carregarHistorico()"
+        >
+          @for (u of chamados.usuarios(); track u.id) {
+            <option [value]="u.id">{{ u.nome }} ({{ u.papel }})</option>
+          }
+        </select>
+      </label>
     </header>
 
     <ol class="historico">
@@ -15,8 +26,8 @@
         <li class="vazio">
           <p class="vazio-titulo">Comece por um chamado</p>
           <p>
-            O resultado só usa o que está escrito no texto. Se faltar informação,
-            a resposta pede revisão humana.
+            O resultado só usa o que está escrito no texto. Se faltar informação, a resposta pede
+            revisão humana.
           </p>
           <div class="exemplos" role="group" aria-label="Exemplos de chamado">
             @for (exemplo of exemplos; track exemplo.rotulo) {
@@ -81,21 +92,16 @@
 
                   @if (!turno.editando) {
                     <h2>
-                      {{
-                        reg.resultadoFinal?.titulo ?? reg.propostaIa.titulo
-                      }}
+                      {{ reg.resultadoFinal?.titulo ?? reg.propostaIa.titulo }}
                     </h2>
                     <p class="texto">
-                      {{
-                        reg.resultadoFinal?.resumo ?? reg.propostaIa.resumo
-                      }}
+                      {{ reg.resultadoFinal?.resumo ?? reg.propostaIa.resumo }}
                     </p>
 
                     <h3>Pontos importantes</h3>
                     @if (
-                      (reg.resultadoFinal?.pontosImportantes ??
-                        reg.propostaIa.pontosImportantes
-                      ).length === 0
+                      (reg.resultadoFinal?.pontosImportantes ?? reg.propostaIa.pontosImportantes)
+                        .length === 0
                     ) {
                       <p class="estado">Nenhum ponto explícito no texto.</p>
                     } @else {
@@ -148,7 +154,7 @@
                     <p class="erro">{{ turno.erro }}</p>
                   }
 
-                  @if (reg.status === 'proposto') {
+                  @if (reg.status === 'proposto' && chamados.ehAtendente()) {
                     <div class="acoes-revisao">
                       @if (!turno.editando) {
                         <button
@@ -196,6 +202,10 @@
                     </div>
                   }
 
+                  @if (reg.status === 'proposto' && !chamados.ehAtendente()) {
+                    <p class="estado">Aguardando revisão de um atendente.</p>
+                  }
+
                   @if (reg.status === 'rejeitado' && reg.motivoRejeicao) {
                     <p class="estado">Motivo: {{ reg.motivoRejeicao }}</p>
                   }
@@ -230,9 +240,7 @@
         </p>
         <div class="acoes">
           @if (enviando()) {
-            <button type="button" class="secundario" (click)="cancelar()">
-              Cancelar
-            </button>
+            <button type="button" class="secundario" (click)="cancelar()">Cancelar</button>
           }
           <button
             type="submit"
@@ -249,9 +257,7 @@
   <aside class="painel-historico" aria-label="Registros anteriores">
     <header>
       <h2>Registros</h2>
-      <button type="button" class="secundario" (click)="carregarHistorico()">
-        Atualizar
-      </button>
+      <button type="button" class="secundario" (click)="carregarHistorico()">Atualizar</button>
     </header>
 
     @if (erroHistorico()) {
@@ -264,9 +270,7 @@
           <li>
             <p class="papel">{{ item.status }}</p>
             <p class="texto">
-              {{
-                item.resultadoFinal?.titulo ?? item.propostaIa.titulo
-              }}
+              {{ item.resultadoFinal?.titulo ?? item.propostaIa.titulo }}
             </p>
             <p class="modelo">{{ item.criadoEm }}</p>
           </li>
