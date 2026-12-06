@@ -14,7 +14,6 @@ import type {
   RegistroChamadoResumo,
 } from "./chamado-resumo.types";
 
-/** A coluna é JSON livre no banco: só aceita de volta o que tem a forma esperada. */
 function lerFontes(valor: unknown): FonteResumo[] {
   if (!Array.isArray(valor)) return [];
 
@@ -41,6 +40,7 @@ const INCLUDE = {
     take: 1,
     include: { revisor: true },
   },
+  solicitante: { select: { nome: true } },
 } satisfies Prisma.ChamadoInclude;
 
 type ChamadoCompleto = Prisma.ChamadoGetPayload<{ include: typeof INCLUDE }>;
@@ -87,6 +87,7 @@ function toRegistro(chamado: ChamadoCompleto): RegistroChamadoResumo {
   return {
     id: chamado.id,
     solicitanteId: chamado.solicitanteId,
+    solicitanteNome: chamado.solicitante.nome,
     textoOriginal: chamado.textoOriginal,
     propostaIa: {
       titulo: proposta.titulo,

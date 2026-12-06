@@ -5,11 +5,14 @@ import {
     Get,
     Param,
     Post,
+    UseGuards,
 } from '@nestjs/common';
 import { EnviarMensagemDto } from '../ia/dto/enviar.dto';
 import { ConversasRepository } from './conversas.repository';
 import { ConversasService } from './conversas.service';
+import { UsuarioAtualGuard } from '../usuarios/usuario-atual.guard';
 
+@UseGuards(UsuarioAtualGuard)
 @Controller('conversas')
 export class ConversasController {
     constructor(

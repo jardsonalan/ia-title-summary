@@ -9,11 +9,6 @@ interface Turno {
   status: 'loading' | 'done' | 'error' | 'cancelled';
   registro?: RegistroChamadoResumo;
   erro?: string;
-  editando: boolean;
-  rascunhoTitulo: string;
-  rascunhoResumo: string;
-  rascunhoPontos: string;
-  revisando: boolean;
 }
 
 interface Exemplo {
@@ -21,6 +16,7 @@ interface Exemplo {
   texto: string;
 }
 
+/** Área do SOLICITANTE: abre chamados e acompanha os próprios. A revisão fica na fila do atendente. */
 @Component({
   selector: 'app-chat-resumo',
   standalone: true,
@@ -29,7 +25,7 @@ interface Exemplo {
   styleUrl: './chat-resumo.component.css',
 })
 export class ChatResumoComponent implements OnInit {
-  protected readonly chamados = inject(ChamadosService);
+  private readonly chamados = inject(ChamadosService);
   private readonly fim = viewChild<ElementRef<HTMLElement>>('fim');
   private readonly campo = viewChild<ElementRef<HTMLTextAreaElement>>('campo');
   private abortController?: AbortController;
@@ -58,19 +54,6 @@ export class ChatResumoComponent implements OnInit {
   readonly erroHistorico = signal<string | null>(null);
 
   async ngOnInit() {
-    try {
-      await this.chamados.carregarUsuarios();
-    } catch (error) {
-      // Sem usuário não há como identificar quem age: avisa e não segue.
-      this.erroHistorico.set(
-        error instanceof TypeError
-          ? 'Não foi possível conectar ao servidor. Verifique se o backend está no ar.'
-          : error instanceof Error
-            ? error.message
-            : 'Não foi possível carregar os usuários.',
-      );
-      return;
-    }
     await this.carregarHistorico();
   }
 
@@ -91,31 +74,12 @@ export class ChatResumoComponent implements OnInit {
     this.abortController = new AbortController();
     this.texto = '';
     this.enviando.set(true);
-    this.turnos.update((atual) => [
-      ...atual,
-      {
-        id,
-        texto,
-        status: 'loading',
-        editando: false,
-        rascunhoTitulo: '',
-        rascunhoResumo: '',
-        rascunhoPontos: '',
-        revisando: false,
-      },
-    ]);
+    this.turnos.update((atual) => [...atual, { id, texto, status: 'loading' }]);
     this.rolarParaOFim();
 
     try {
       const registro = await this.chamados.resumir(texto, this.abortController.signal);
-      this.atualizar(id, {
-        status: 'done',
-        registro,
-        editando: false,
-        rascunhoTitulo: registro.propostaIa.titulo,
-        rascunhoResumo: registro.propostaIa.resumo,
-        rascunhoPontos: registro.propostaIa.pontosImportantes.join('\n'),
-      });
+      this.atualizar(id, { status: 'done', registro });
       await this.carregarHistorico();
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
@@ -134,87 +98,6 @@ export class ChatResumoComponent implements OnInit {
 
   cancelar(): void {
     this.abortController?.abort();
-  }
-
-  abrirEdicao(turnoId: number): void {
-    this.atualizar(turnoId, { editando: true });
-  }
-
-  cancelarEdicao(turnoId: number): void {
-    const turno = this.turnos().find((item) => item.id === turnoId);
-    if (!turno?.registro) return;
-
-    this.atualizar(turnoId, {
-      editando: false,
-      rascunhoTitulo: turno.registro.propostaIa.titulo,
-      rascunhoResumo: turno.registro.propostaIa.resumo,
-      rascunhoPontos: turno.registro.propostaIa.pontosImportantes.join('\n'),
-    });
-  }
-
-  async confirmar(turnoId: number): Promise<void> {
-    const turno = this.turnos().find((item) => item.id === turnoId);
-    if (!turno?.registro || turno.revisando) return;
-
-    this.atualizar(turnoId, { revisando: true, erro: undefined });
-    try {
-      const registro = await this.chamados.confirmar(turno.registro.id);
-      this.atualizar(turnoId, { registro, editando: false });
-      await this.carregarHistorico();
-    } catch (error) {
-      this.atualizar(turnoId, {
-        erro: error instanceof Error ? error.message : 'Falha ao confirmar',
-      });
-    } finally {
-      this.atualizar(turnoId, { revisando: false });
-    }
-  }
-
-  async salvarCorrecao(turnoId: number): Promise<void> {
-    const turno = this.turnos().find((item) => item.id === turnoId);
-    if (!turno?.registro || turno.revisando) return;
-
-    const pontosImportantes = (turno.rascunhoPontos ?? '')
-      .split('\n')
-      .map((linha) => linha.trim())
-      .filter(Boolean);
-
-    this.atualizar(turnoId, { revisando: true, erro: undefined });
-    try {
-      const registro = await this.chamados.corrigir(turno.registro.id, {
-        titulo: (turno.rascunhoTitulo ?? '').trim(),
-        resumo: (turno.rascunhoResumo ?? '').trim(),
-        pontosImportantes,
-      });
-      this.atualizar(turnoId, { registro, editando: false });
-      await this.carregarHistorico();
-    } catch (error) {
-      this.atualizar(turnoId, {
-        erro: error instanceof Error ? error.message : 'Falha ao corrigir',
-      });
-    } finally {
-      this.atualizar(turnoId, { revisando: false });
-    }
-  }
-
-  async rejeitar(turnoId: number): Promise<void> {
-    const turno = this.turnos().find((item) => item.id === turnoId);
-    if (!turno?.registro || turno.revisando) return;
-
-    const motivo = window.prompt('Motivo da rejeição (opcional):') ?? undefined;
-
-    this.atualizar(turnoId, { revisando: true, erro: undefined });
-    try {
-      const registro = await this.chamados.rejeitar(turno.registro.id, motivo);
-      this.atualizar(turnoId, { registro, editando: false });
-      await this.carregarHistorico();
-    } catch (error) {
-      this.atualizar(turnoId, {
-        erro: error instanceof Error ? error.message : 'Falha ao rejeitar',
-      });
-    } finally {
-      this.atualizar(turnoId, { revisando: false });
-    }
   }
 
   preencher(exemplo: string): void {

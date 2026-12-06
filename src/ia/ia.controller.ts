@@ -6,6 +6,7 @@ import {
   Res,
   ServiceUnavailableException,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
 import type { Response } from "express";
@@ -14,7 +15,9 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import { memoryStorage } from "multer";
 import { AnalisarArquivoDto } from "./dto/analisar-arquivo.dto";
 import { IaService } from "./ia.service";
+import { UsuarioAtualGuard } from "../usuarios/usuario-atual.guard";
 
+@UseGuards(UsuarioAtualGuard)
 @Controller("ia")
 export class IaController {
   constructor(private readonly iaService: IaService) {}

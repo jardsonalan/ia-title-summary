@@ -1,8 +1,8 @@
 import { Component } from '@angular/core';
-import { ChatResumoComponent } from './chamados/chat-resumo/chat-resumo.component';
+import { RouterOutlet } from '@angular/router';
 
 @Component({
-  imports: [ChatResumoComponent],
+  imports: [RouterOutlet],
   selector: 'app-root',
   templateUrl: './app.html',
 })

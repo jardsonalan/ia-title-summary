@@ -48,11 +48,12 @@ enum EtapaFalha {
 }
 
 model Usuario {
-  id       String       @id @default(uuid()) @db.Uuid
-  nome     String       @db.VarChar(120)
-  email    String       @unique @db.VarChar(160)
-  papel    PapelUsuario @default(SOLICITANTE)
-  criadoEm DateTime     @default(now()) @db.Timestamptz
+  id        String       @id @default(uuid()) @db.Uuid
+  nome      String       @db.VarChar(120)
+  email     String       @unique @db.VarChar(160)
+  senhaHash String?      @db.VarChar(200)
+  papel     PapelUsuario @default(SOLICITANTE)
+  criadoEm  DateTime     @default(now()) @db.Timestamptz
 
   chamados Chamado[]
   revisoes Revisao[]
@@ -154,14 +155,14 @@ model RagDocumento {
 }
 
 model RagTrecho {
-  id              String                   @id @db.VarChar(96)
-  documentoId     String                   @map("documento_id") @db.VarChar(64)
+  id              String                     @id @db.VarChar(96)
+  documentoId     String                     @map("documento_id") @db.VarChar(64)
   ordem           Int
   texto           String
   origem          String
-  modeloEmbedding String                   @map("modelo_embedding")
+  modeloEmbedding String                     @map("modelo_embedding")
   embedding       Unsupported("vector(768)")
-  vetorizadoEm    DateTime                 @default(now()) @map("vetorizado_em") @db.Timestamptz
+  vetorizadoEm    DateTime                   @default(now()) @map("vetorizado_em") @db.Timestamptz
 
   documento RagDocumento @relation(fields: [documentoId], references: [id], onDelete: Cascade)
 

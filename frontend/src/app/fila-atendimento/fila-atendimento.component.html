@@ -1,0 +1,202 @@
+<section class="fila" aria-label="Fila de atendimento">
+  <aside class="lista">
+    <header>
+      <h1>Fila de revisão</h1>
+      <p class="sub">{{ pendentes() }} pendente(s)</p>
+      <button type="button" class="secundario" (click)="carregar()" [disabled]="carregando()">
+        Atualizar
+      </button>
+    </header>
+
+    <div class="filtros" role="group" aria-label="Filtrar por status">
+      @for (f of filtros; track f.valor) {
+        <button
+          type="button"
+          [class.ativo]="filtro() === f.valor"
+          [attr.aria-pressed]="filtro() === f.valor"
+          (click)="escolherFiltro(f.valor)"
+        >
+          {{ f.rotulo }}
+        </button>
+      }
+    </div>
+
+    @if (fila().length === 0) {
+      <p class="estado">Nenhum chamado neste filtro.</p>
+    } @else {
+      <ul>
+        @for (item of fila(); track item.id) {
+          <li>
+            <button
+              type="button"
+              class="item"
+              [class.selecionado]="item.id === selecionadoId()"
+              (click)="abrir(item)"
+            >
+              <span class="titulo">{{
+                item.resultadoFinal?.titulo ?? item.propostaIa.titulo
+              }}</span>
+              <span class="meta">
+                {{ item.solicitanteNome ?? 'Solicitante' }} · {{ item.status }}
+                @if (item.status === 'proposto' && item.propostaIa.revisaoHumana) {
+                  · <strong class="alerta">revisão necessária</strong>
+                }
+              </span>
+            </button>
+          </li>
+        }
+      </ul>
+    }
+  </aside>
+
+  <article class="detalhe" aria-live="polite">
+    @if (erro()) {
+      <p class="erro" role="alert">{{ erro() }}</p>
+    }
+
+    @if (selecionado(); as reg) {
+      <h2>{{ reg.resultadoFinal?.titulo ?? reg.propostaIa.titulo }}</h2>
+      <p class="meta">
+        Aberto por {{ reg.solicitanteNome ?? 'solicitante' }} em {{ reg.criadoEm }} ·
+        {{ reg.status }}
+      </p>
+
+      <h3>Texto original</h3>
+      <p class="texto original">{{ reg.textoOriginal }}</p>
+
+      @if (modo() === 'corrigir') {
+        <label class="campo">
+          Título
+          <input
+            [(ngModel)]="rascunhoTitulo"
+            name="titulo"
+            maxlength="80"
+            [disabled]="salvando()"
+          />
+        </label>
+        <label class="campo">
+          Resumo
+          <textarea
+            [(ngModel)]="rascunhoResumo"
+            name="resumo"
+            rows="3"
+            maxlength="300"
+            [disabled]="salvando()"
+          ></textarea>
+        </label>
+        <label class="campo">
+          Pontos (um por linha, máx. 3)
+          <textarea
+            [(ngModel)]="rascunhoPontos"
+            name="pontos"
+            rows="3"
+            [disabled]="salvando()"
+          ></textarea>
+        </label>
+        <div class="acoes">
+          <button
+            type="button"
+            class="primario"
+            [disabled]="salvando()"
+            (click)="salvarCorrecao(reg)"
+          >
+            Salvar correção
+          </button>
+          <button type="button" class="secundario" [disabled]="salvando()" (click)="voltar()">
+            Cancelar
+          </button>
+        </div>
+      } @else {
+        <h3>Proposta da IA</h3>
+        <p class="texto">{{ reg.propostaIa.resumo }}</p>
+
+        @if (reg.propostaIa.pontosImportantes.length > 0) {
+          <ol class="pontos">
+            @for (ponto of reg.propostaIa.pontosImportantes; track $index) {
+              <li>{{ ponto }}</li>
+            }
+          </ol>
+        } @else {
+          <p class="estado">Nenhum ponto explícito no texto.</p>
+        }
+
+        <h3>Fontes consultadas</h3>
+        @if ((reg.propostaIa.fontes ?? []).length === 0) {
+          <p class="estado">Nenhuma fonte institucional foi recuperada.</p>
+        } @else {
+          <ul class="fontes">
+            @for (fonte of reg.propostaIa.fontes; track fonte.trechoId) {
+              <li>
+                {{ fonte.documento }}
+                <small>similaridade {{ fonte.similaridade * 100 | number: '1.0-0' }}%</small>
+              </li>
+            }
+          </ul>
+        }
+
+        <p class="meta">
+          Gerado por {{ reg.propostaIa.modelo }}
+          @if (reg.revisadoPor) {
+            · revisado por {{ reg.revisadoPor }}
+          }
+        </p>
+
+        @if (reg.status === 'rejeitado' && reg.motivoRejeicao) {
+          <p class="estado">Motivo da rejeição: {{ reg.motivoRejeicao }}</p>
+        }
+
+        @if (reg.status === 'proposto') {
+          @if (modo() === 'rejeitar') {
+            <label class="campo">
+              Motivo da rejeição (opcional)
+              <textarea
+                [(ngModel)]="motivo"
+                name="motivo"
+                rows="2"
+                maxlength="500"
+                [disabled]="salvando()"
+              ></textarea>
+            </label>
+            <div class="acoes">
+              <button type="button" class="perigo" [disabled]="salvando()" (click)="rejeitar(reg)">
+                Confirmar rejeição
+              </button>
+              <button type="button" class="secundario" [disabled]="salvando()" (click)="voltar()">
+                Cancelar
+              </button>
+            </div>
+          } @else {
+            <div class="acoes">
+              <button
+                type="button"
+                class="primario"
+                [disabled]="salvando()"
+                (click)="confirmar(reg)"
+              >
+                Confirmar proposta
+              </button>
+              <button
+                type="button"
+                class="secundario"
+                [disabled]="salvando()"
+                (click)="iniciarCorrecao(reg)"
+              >
+                Corrigir
+              </button>
+              <button
+                type="button"
+                class="secundario"
+                [disabled]="salvando()"
+                (click)="iniciarRejeicao()"
+              >
+                Rejeitar
+              </button>
+            </div>
+          }
+        }
+      }
+    } @else {
+      <p class="estado">Selecione um chamado da lista para revisar.</p>
+    }
+  </article>
+</section>

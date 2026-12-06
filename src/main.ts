@@ -16,7 +16,7 @@ async function bootstrap() {
   app.enableCors({
     origin: "http://localhost:4200",
     methods: ["GET", "POST", "PATCH"],
-    allowedHeaders: ["Content-Type", "X-Usuario-Id"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   });
 
   app.enableShutdownHooks();

@@ -26,6 +26,7 @@ export interface PropostaIa extends ResumoChamado {
 export interface RegistroChamadoResumo {
   id: string;
   solicitanteId: string;
+  solicitanteNome?: string;
   textoOriginal: string;
   propostaIa: PropostaIa;
   /** null enquanto ainda não houve confirmação/correção */

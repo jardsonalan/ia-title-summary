@@ -1,0 +1,76 @@
+:host {
+  display: block;
+  width: 100%;
+}
+
+.login {
+  box-sizing: border-box;
+  max-width: 24rem;
+  margin: 12vh auto 0;
+  padding: 1.5rem;
+  background: #fff;
+  border: 1px solid #d5dee7;
+  border-radius: 0.75rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.sub {
+  margin: 0.25rem 0 1.25rem;
+  color: #526170;
+}
+
+form {
+  display: grid;
+  gap: 0.5rem;
+}
+
+label {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+input {
+  padding: 0.6rem 0.7rem;
+  font: inherit;
+  border: 1px solid #d5dee7;
+  border-radius: 0.5rem;
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid #0b5f56;
+  outline-offset: 2px;
+}
+
+button {
+  margin-top: 0.5rem;
+  padding: 0.65rem;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: #0b5f56;
+  border: 0;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #084942;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.erro {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  color: #9d1c2b;
+  background: #fdecee;
+  border-radius: 0.5rem;
+}

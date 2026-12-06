@@ -1,0 +1,36 @@
+<section class="login" aria-label="Entrar">
+  <h1>Resumo de chamados</h1>
+  <p class="sub">Entre com seu e-mail e senha.</p>
+
+  <form (ngSubmit)="entrar()">
+    <label for="email">E-mail</label>
+    <input
+      id="email"
+      name="email"
+      type="email"
+      autocomplete="username"
+      required
+      [(ngModel)]="email"
+      [disabled]="entrando()"
+    />
+
+    <label for="senha">Senha</label>
+    <input
+      id="senha"
+      name="senha"
+      type="password"
+      autocomplete="current-password"
+      required
+      [(ngModel)]="senha"
+      [disabled]="entrando()"
+    />
+
+    @if (erro()) {
+      <p class="erro" role="alert">{{ erro() }}</p>
+    }
+
+    <button type="submit" [disabled]="entrando() || !email.trim() || !senha">
+      {{ entrando() ? 'Entrando…' : 'Entrar' }}
+    </button>
+  </form>
+</section>

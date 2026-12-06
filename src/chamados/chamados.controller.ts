@@ -18,8 +18,11 @@ import { ClassificarChamadoDto } from "./dto/classificar-chamado.dto";
 import { CorrigirResumoDto } from "./dto/corrigir-resumo.dto";
 import { RejeitarResumoDto } from "./dto/rejeitar-resumo.dto";
 import { ResumirChamadoDto } from "./dto/resumir-chamado.dto";
+import { PapeisGuard } from "../auth/papeis.guard";
+import { Papeis } from "../auth/papeis.decorator";
+import { PapelUsuario } from "../generated/prisma/enums";
 
-@UseGuards(UsuarioAtualGuard)
+@UseGuards(UsuarioAtualGuard, PapeisGuard)
 @Controller("chamados")
 export class ChamadosController {
   constructor(private readonly chamados: ChamadosService) {}
@@ -29,6 +32,7 @@ export class ChamadosController {
     return this.chamados.classificar(dto.texto);
   }
 
+  @Papeis(PapelUsuario.SOLICITANTE)
   @Post("resumir")
   resumir(
     @UsuarioAtual() usuario: UsuarioAutenticado,
@@ -58,6 +62,7 @@ export class ChamadosController {
     return this.chamados.obter(usuario, id);
   }
 
+  @Papeis(PapelUsuario.ATENDENTE)
   @Patch(":id/confirmar")
   confirmar(
     @UsuarioAtual() usuario: UsuarioAutenticado,
@@ -66,6 +71,7 @@ export class ChamadosController {
     return this.chamados.confirmar(usuario, id);
   }
 
+  @Papeis(PapelUsuario.ATENDENTE)
   @Patch(":id/corrigir")
   corrigir(
     @UsuarioAtual() usuario: UsuarioAutenticado,
@@ -75,6 +81,7 @@ export class ChamadosController {
     return this.chamados.corrigir(usuario, id, dto);
   }
 
+  @Papeis(PapelUsuario.ATENDENTE)
   @Patch(":id/rejeitar")
   rejeitar(
     @UsuarioAtual() usuario: UsuarioAutenticado,

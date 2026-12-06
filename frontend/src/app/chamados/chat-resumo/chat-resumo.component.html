@@ -4,21 +4,10 @@
       <div>
         <h1>Resumo de chamados</h1>
         <p>
-          Cole o texto. A IA propõe título e resumo. O atendente confirma, corrige ou rejeita — nada
-          é aprovado automaticamente.
+          Cole o texto. A IA propõe título e resumo. Um atendente confirma, corrige ou rejeita —
+          nada é aprovado automaticamente.
         </p>
       </div>
-      <label
-        >Atuar como
-        <select
-          [value]="chamados.usuarioId()"
-          (change)="chamados.selecionarUsuario($any($event.target).value); carregarHistorico()"
-        >
-          @for (u of chamados.usuarios(); track u.id) {
-            <option [value]="u.id">{{ u.nome }} ({{ u.papel }})</option>
-          }
-        </select>
-      </label>
     </header>
 
     <ol class="historico">
@@ -55,7 +44,7 @@
 
           <article
             class="cartao"
-            [attr.aria-busy]="turno.status === 'loading' || turno.revisando"
+            [attr.aria-busy]="turno.status === 'loading'"
             aria-live="polite"
           >
             @switch (turno.status) {
@@ -89,78 +78,48 @@
                   } @else {
                     <p class="selo perigo">Rejeitado</p>
                   }
+                  <h2>
+                    {{ reg.resultadoFinal?.titulo ?? reg.propostaIa.titulo }}
+                  </h2>
+                  <p class="texto">
+                    {{ reg.resultadoFinal?.resumo ?? reg.propostaIa.resumo }}
+                  </p>
 
-                  @if (!turno.editando) {
-                    <h2>
-                      {{ reg.resultadoFinal?.titulo ?? reg.propostaIa.titulo }}
-                    </h2>
-                    <p class="texto">
-                      {{ reg.resultadoFinal?.resumo ?? reg.propostaIa.resumo }}
-                    </p>
-
-                    <h3>Pontos importantes</h3>
-                    @if (
-                      (reg.resultadoFinal?.pontosImportantes ?? reg.propostaIa.pontosImportantes)
-                        .length === 0
-                    ) {
-                      <p class="estado">Nenhum ponto explícito no texto.</p>
-                    } @else {
-                      <ol class="pontos">
-                        @for (
-                          ponto of reg.resultadoFinal?.pontosImportantes ??
-                            reg.propostaIa.pontosImportantes;
-                          track $index
-                        ) {
-                          <li>{{ ponto }}</li>
-                        }
-                      </ol>
-                    }
-
-                    <h3>Fontes consultadas</h3>
-                    @if ((reg.propostaIa.fontes ?? []).length === 0) {
-                      <p class="estado">
-                        Nenhuma fonte institucional foi recuperada para este
-                        chamado.
-                      </p>
-                    } @else {
-                      <ul class="fontes">
-                        @for (fonte of reg.propostaIa.fontes; track fonte.trechoId) {
-                          <li>
-                            <span>{{ fonte.documento }}</span>
-                            <small>
-                              similaridade
-                              {{ fonte.similaridade * 100 | number: '1.0-0' }}%
-                            </small>
-                          </li>
-                        }
-                      </ul>
-                    }
+                  <h3>Pontos importantes</h3>
+                  @if (
+                    (reg.resultadoFinal?.pontosImportantes ?? reg.propostaIa.pontosImportantes)
+                      .length === 0
+                  ) {
+                    <p class="estado">Nenhum ponto explícito no texto.</p>
                   } @else {
-                    <label class="campo-edicao">
-                      Título
-                      <input
-                        [(ngModel)]="turno.rascunhoTitulo"
-                        maxlength="80"
-                        [disabled]="turno.revisando"
-                      />
-                    </label>
-                    <label class="campo-edicao">
-                      Resumo
-                      <textarea
-                        [(ngModel)]="turno.rascunhoResumo"
-                        maxlength="300"
-                        rows="3"
-                        [disabled]="turno.revisando"
-                      ></textarea>
-                    </label>
-                    <label class="campo-edicao">
-                      Pontos (um por linha, máx. 3)
-                      <textarea
-                        [(ngModel)]="turno.rascunhoPontos"
-                        rows="3"
-                        [disabled]="turno.revisando"
-                      ></textarea>
-                    </label>
+                    <ol class="pontos">
+                      @for (
+                        ponto of reg.resultadoFinal?.pontosImportantes ??
+                          reg.propostaIa.pontosImportantes;
+                        track $index
+                      ) {
+                        <li>{{ ponto }}</li>
+                      }
+                    </ol>
+                  }
+
+                  <h3>Fontes consultadas</h3>
+                  @if ((reg.propostaIa.fontes ?? []).length === 0) {
+                    <p class="estado">
+                      Nenhuma fonte institucional foi recuperada para este chamado.
+                    </p>
+                  } @else {
+                    <ul class="fontes">
+                      @for (fonte of reg.propostaIa.fontes; track fonte.trechoId) {
+                        <li>
+                          <span>{{ fonte.documento }}</span>
+                          <small>
+                            similaridade
+                            {{ fonte.similaridade * 100 | number: '1.0-0' }}%
+                          </small>
+                        </li>
+                      }
+                    </ul>
                   }
 
                   <p class="modelo">
@@ -174,55 +133,7 @@
                     <p class="erro">{{ turno.erro }}</p>
                   }
 
-                  @if (reg.status === 'proposto' && chamados.ehAtendente()) {
-                    <div class="acoes-revisao">
-                      @if (!turno.editando) {
-                        <button
-                          type="button"
-                          class="primario"
-                          [disabled]="turno.revisando"
-                          (click)="confirmar(turno.id)"
-                        >
-                          Confirmar proposta
-                        </button>
-                        <button
-                          type="button"
-                          class="secundario"
-                          [disabled]="turno.revisando"
-                          (click)="abrirEdicao(turno.id)"
-                        >
-                          Corrigir
-                        </button>
-                        <button
-                          type="button"
-                          class="secundario"
-                          [disabled]="turno.revisando"
-                          (click)="rejeitar(turno.id)"
-                        >
-                          Rejeitar
-                        </button>
-                      } @else {
-                        <button
-                          type="button"
-                          class="primario"
-                          [disabled]="turno.revisando"
-                          (click)="salvarCorrecao(turno.id)"
-                        >
-                          Salvar correção
-                        </button>
-                        <button
-                          type="button"
-                          class="secundario"
-                          [disabled]="turno.revisando"
-                          (click)="cancelarEdicao(turno.id)"
-                        >
-                          Cancelar edição
-                        </button>
-                      }
-                    </div>
-                  }
-
-                  @if (reg.status === 'proposto' && !chamados.ehAtendente()) {
+                  @if (reg.status === 'proposto') {
                     <p class="estado">Aguardando revisão de um atendente.</p>
                   }
 
