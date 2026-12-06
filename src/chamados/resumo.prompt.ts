@@ -1,3 +1,5 @@
+export const RESUMO_PROMPT_VERSAO = "resumo-v1";
+
 export function buildResumoPrompt(texto: string): string {
   return `
 Produza um título e um resumo objetivo do chamado de atendimento.

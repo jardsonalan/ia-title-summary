@@ -2,21 +2,34 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  GatewayTimeoutException,
+  HttpException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
+import {
+  AcaoRevisao,
+  EtapaFalha,
+  OperacaoIa,
+  PapelUsuario,
+  ResultadoExecucao,
+} from "../generated/prisma/enums.js";
 import {
   MODELO_PROVIDER,
   type ModeloProvider,
 } from "../ia/providers/modelo.provider";
+import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
 import { isChamadoCategoria, type ChamadoCategoria } from "./chamado.categoria";
+import type { RegistroChamadoResumo } from "./chamado-resumo.types";
+import { ChamadosRepository, type ResultadoFinal } from "./chamados.repository";
 import { buildClassificacaoPrompt } from "./classificacao.prompt";
-import { ChamadosRepository } from "./chamados.repository";
 import { CorrigirResumoDto } from "./dto/corrigir-resumo.dto";
 import { assertPodeRevisar } from "./revisao.policy";
 import { interpretarResumo, validarCamposResumo } from "./resumo.chamado";
-import { buildResumoPrompt } from "./resumo.prompt";
+import { buildResumoPrompt, RESUMO_PROMPT_VERSAO } from "./resumo.prompt";
 
 export interface ClassificacaoResultado {
   texto: string;
@@ -24,8 +37,22 @@ export interface ClassificacaoResultado {
   modelo: string;
 }
 
+function resultadoDoErro(erro: unknown): ResultadoExecucao {
+  if (erro instanceof GatewayTimeoutException) return ResultadoExecucao.TIMEOUT;
+  if (erro instanceof ServiceUnavailableException) {
+    return ResultadoExecucao.INDISPONIVEL;
+  }
+  return ResultadoExecucao.ERRO;
+}
+
+function nomeDoErro(erro: unknown): string {
+  return erro instanceof Error ? erro.constructor.name : "desconhecido";
+}
+
 @Injectable()
 export class ChamadosService {
+  private readonly logger = new Logger(ChamadosService.name);
+
   constructor(
     @Inject(MODELO_PROVIDER)
     private readonly modelo: ModeloProvider,
@@ -42,80 +69,135 @@ export class ChamadosService {
       throw new BadGatewayException("O modelo retornou uma categoria inválida");
     }
 
-    return {
-      texto,
-      categoria,
-      modelo: resultado.modelo,
-    };
+    return { texto, categoria, modelo: resultado.modelo };
   }
 
-  async resumir(textoOriginal: string) {
+  async resumir(
+    usuario: UsuarioAutenticado,
+    textoOriginal: string,
+  ): Promise<RegistroChamadoResumo> {
     const texto = textoOriginal.trim();
 
     if (!texto) {
       throw new BadRequestException("O texto do chamado é obrigatório");
     }
 
-    const prompt = buildResumoPrompt(texto);
-    const resultado = await this.modelo.gerar({ mensagem: prompt });
+    const base = {
+      operacao: OperacaoIa.RESUMIR,
+      promptVersao: RESUMO_PROMPT_VERSAO,
+    };
+    const inicio = Date.now();
+
+    let resultado;
+    try {
+      resultado = await this.modelo.gerar({
+        mensagem: buildResumoPrompt(texto),
+      });
+    } catch (erro) {
+      await this.repository.registrarExecucao({
+        ...base,
+        duracaoMs: Date.now() - inicio,
+        resultado: resultadoDoErro(erro),
+        etapaFalha: EtapaFalha.INFERENCIA,
+        categoriaErro: nomeDoErro(erro),
+      });
+      throw erro;
+    }
+
+    const duracaoMs = Date.now() - inicio;
+    const metricas = {
+      ...base,
+      modelo: resultado.modelo,
+      duracaoMs,
+      tokensEntrada: resultado.tokensEntrada,
+      tokensSaida: resultado.tokensSaida,
+    };
+
     const interpretado = interpretarResumo(resultado.resposta);
 
     if (!interpretado) {
+      await this.repository.registrarExecucao({
+        ...metricas,
+        resultado: ResultadoExecucao.FORA_DO_CONTRATO,
+        etapaFalha: EtapaFalha.VALIDACAO,
+        categoriaErro: "contrato_resumo",
+      });
       throw new BadGatewayException(
         "O modelo retornou um resumo fora do contrato",
       );
     }
 
-    const propostaIa = {
-      ...interpretado,
+    const proposta = {
+      titulo: interpretado.titulo,
+      resumo: interpretado.resumo,
+      pontosImportantes: interpretado.pontosImportantes,
       revisaoHumana: texto.length < 40 ? true : interpretado.revisaoHumana,
-      modelo: resultado.modelo,
     };
 
-    return this.repository.criar(texto, propostaIa);
-  }
+    try {
+      const registro = await this.repository.criarComProposta({
+        solicitanteId: usuario.id,
+        textoOriginal: texto,
+        proposta,
+        execucao: { ...metricas, resultado: ResultadoExecucao.VALIDO },
+      });
 
-  listar() {
-    return this.repository.listar();
-  }
+      // Log operacional: metadados, nunca o texto do chamado nem o resumo.
+      this.logger.log(
+        JSON.stringify({
+          evento: "resumo_gerado",
+          modelo: resultado.modelo,
+          promptVersao: RESUMO_PROMPT_VERSAO,
+          duracaoMs,
+          tokensEntrada: resultado.tokensEntrada,
+          tokensSaida: resultado.tokensSaida,
+          revisaoHumana: proposta.revisaoHumana,
+        }),
+      );
 
-  obter(id: string) {
-    const registro = this.repository.buscar(id);
-    if (!registro) {
-      throw new NotFoundException("Registro de resumo não encontrado");
-    }
-    return registro;
-  }
-
-  confirmar(id: string, papel: string | undefined) {
-    assertPodeRevisar(papel);
-    const registro = this.obter(id);
-
-    if (registro.status !== "proposto") {
-      throw new ConflictException(
-        "Somente propostas abertas podem ser confirmadas",
+      return registro;
+    } catch (erro) {
+      await this.repository.registrarExecucao({
+        ...metricas,
+        resultado: ResultadoExecucao.ERRO,
+        etapaFalha: EtapaFalha.PERSISTENCIA,
+        categoriaErro: nomeDoErro(erro),
+      });
+      this.logger.error(`Falha ao salvar o chamado: ${nomeDoErro(erro)}`);
+      throw new ServiceUnavailableException(
+        "Não foi possível salvar o chamado. Tente novamente.",
       );
     }
-
-    const { titulo, resumo, pontosImportantes } = registro.propostaIa;
-    registro.resultadoFinal = { titulo, resumo, pontosImportantes };
-    registro.status = "aprovado";
-    registro.revisadoPor = "atendente";
-    registro.motivoRejeicao = null;
-
-    return this.repository.salvar(registro);
   }
 
-  corrigir(id: string, dto: CorrigirResumoDto, papel: string | undefined) {
-    assertPodeRevisar(papel);
-    const registro = this.obter(id);
+  listar(usuario: UsuarioAutenticado): Promise<RegistroChamadoResumo[]> {
+    // atendente vê todos; solicitante vê só os próprios
+    const filtro =
+      usuario.papel === PapelUsuario.ATENDENTE
+        ? {}
+        : { solicitanteId: usuario.id };
+    return this.comBanco(() => this.repository.listar(filtro));
+  }
 
-    if (registro.status !== "proposto") {
-      throw new ConflictException(
-        "Somente propostas abertas podem ser corrigidas",
-      );
-    }
+  obter(
+    usuario: UsuarioAutenticado,
+    id: string,
+  ): Promise<RegistroChamadoResumo> {
+    return this.obterVisivel(usuario, id);
+  }
 
+  confirmar(usuario: UsuarioAutenticado, id: string) {
+    return this.revisar(usuario, id, AcaoRevisao.CONFIRMAR, (registro) => ({
+      final: {
+        titulo: registro.propostaIa.titulo,
+        resumo: registro.propostaIa.resumo,
+        pontosImportantes: registro.propostaIa.pontosImportantes,
+      },
+      camposAlterados: [],
+    }));
+  }
+
+  corrigir(usuario: UsuarioAutenticado, id: string, dto: CorrigirResumoDto) {
     const validado = validarCamposResumo({
       titulo: dto.titulo,
       resumo: dto.resumo,
@@ -123,44 +205,100 @@ export class ChamadosService {
       revisaoHumana: false,
     });
 
-    if (!validado) {
-      throw new BadRequestException(
-        "A correção humana está fora do contrato do resumo",
-      );
-    }
+    return this.revisar(usuario, id, AcaoRevisao.CORRIGIR, (registro) => {
+      if (!validado) {
+        throw new BadRequestException(
+          "A correção humana está fora do contrato do resumo",
+        );
+      }
+      const final: ResultadoFinal = {
+        titulo: validado.titulo,
+        resumo: validado.resumo,
+        pontosImportantes: validado.pontosImportantes,
+      };
+      const proposta = registro.propostaIa;
+      const camposAlterados = [
+        final.titulo !== proposta.titulo && "titulo",
+        final.resumo !== proposta.resumo && "resumo",
+        JSON.stringify(final.pontosImportantes) !==
+          JSON.stringify(proposta.pontosImportantes) && "pontosImportantes",
+      ].filter((campo): campo is string => Boolean(campo));
 
-    registro.resultadoFinal = {
-      titulo: validado.titulo,
-      resumo: validado.resumo,
-      pontosImportantes: validado.pontosImportantes,
-    };
-    registro.status = "aprovado";
-    registro.revisadoPor = "atendente";
-    registro.motivoRejeicao = null;
-
-    return this.repository.salvar(registro);
+      return { final, camposAlterados };
+    });
   }
 
-  rejeitar(
+  rejeitar(usuario: UsuarioAutenticado, id: string, motivo?: string) {
+    return this.revisar(usuario, id, AcaoRevisao.REJEITAR, () => ({
+      motivo,
+    }));
+  }
+
+  // ---------------------------------------------------------------- privados
+
+  private async revisar(
+    usuario: UsuarioAutenticado,
     id: string,
-    motivo: string | undefined,
-    papel: string | undefined,
-  ) {
-    assertPodeRevisar(papel);
-    const registro = this.obter(id);
+    acao: AcaoRevisao,
+    montar: (registro: RegistroChamadoResumo) => {
+      final?: ResultadoFinal;
+      camposAlterados?: string[];
+      motivo?: string;
+    },
+  ): Promise<RegistroChamadoResumo> {
+    assertPodeRevisar(usuario);
+    const registro = await this.obterVisivel(usuario, id);
 
     if (registro.status !== "proposto") {
       throw new ConflictException(
-        "Somente propostas abertas podem ser rejeitadas",
+        "Somente propostas abertas podem ser revisadas",
       );
     }
 
-    registro.resultadoFinal = null;
-    registro.status = "rejeitado";
-    registro.revisadoPor = "atendente";
-    registro.motivoRejeicao =
-      motivo?.trim() || "Rejeitado sem motivo informado";
+    const atualizado = await this.comBanco(() =>
+      this.repository.aplicarRevisao({
+        chamadoId: id,
+        revisorId: usuario.id,
+        acao,
+        ...montar(registro),
+      }),
+    );
 
-    return this.repository.salvar(registro);
+    // null = outra revisão chegou primeiro
+    if (!atualizado) {
+      throw new ConflictException(
+        "Somente propostas abertas podem ser revisadas",
+      );
+    }
+    return atualizado;
+  }
+
+  private async obterVisivel(
+    usuario: UsuarioAutenticado,
+    id: string,
+  ): Promise<RegistroChamadoResumo> {
+    const registro = await this.comBanco(() => this.repository.buscar(id));
+    const visivel =
+      registro &&
+      (usuario.papel === PapelUsuario.ATENDENTE ||
+        registro.solicitanteId === usuario.id);
+
+    // 404 também para chamado de outra pessoa: não revela que existe
+    if (!registro || !visivel) {
+      throw new NotFoundException("Registro de resumo não encontrado");
+    }
+    return registro;
+  }
+
+  private async comBanco<T>(operacao: () => Promise<T>): Promise<T> {
+    try {
+      return await operacao();
+    } catch (erro) {
+      if (erro instanceof HttpException) throw erro;
+      this.logger.error(`Falha no banco de dados: ${nomeDoErro(erro)}`);
+      throw new ServiceUnavailableException(
+        "Banco de dados indisponível. Tente novamente.",
+      );
+    }
   }
 }

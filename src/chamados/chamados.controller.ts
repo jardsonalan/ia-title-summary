@@ -2,17 +2,22 @@ import {
   Body,
   Controller,
   Get,
-  Headers,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
+  UseGuards,
 } from "@nestjs/common";
+import { UsuarioAtual } from "../usuarios/usuario-atual.decorator";
+import { UsuarioAtualGuard } from "../usuarios/usuario-atual.guard";
+import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
+import { ChamadosService } from "./chamados.service";
 import { ClassificarChamadoDto } from "./dto/classificar-chamado.dto";
 import { CorrigirResumoDto } from "./dto/corrigir-resumo.dto";
 import { RejeitarResumoDto } from "./dto/rejeitar-resumo.dto";
 import { ResumirChamadoDto } from "./dto/resumir-chamado.dto";
-import { ChamadosService } from "./chamados.service";
 
+@UseGuards(UsuarioAtualGuard)
 @Controller("chamados")
 export class ChamadosController {
   constructor(private readonly chamados: ChamadosService) {}
@@ -23,43 +28,49 @@ export class ChamadosController {
   }
 
   @Post("resumir")
-  resumir(@Body() dto: ResumirChamadoDto) {
-    return this.chamados.resumir(dto.texto);
+  resumir(
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Body() dto: ResumirChamadoDto,
+  ) {
+    return this.chamados.resumir(usuario, dto.texto);
   }
 
   @Get()
-  listar() {
-    return this.chamados.listar();
+  listar(@UsuarioAtual() usuario: UsuarioAutenticado) {
+    return this.chamados.listar(usuario);
   }
 
   @Get(":id")
-  obter(@Param("id") id: string) {
-    return this.chamados.obter(id);
+  obter(
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.chamados.obter(usuario, id);
   }
 
   @Patch(":id/confirmar")
   confirmar(
-    @Param("id") id: string,
-    @Headers("x-papel") papel: string | undefined,
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param("id", ParseUUIDPipe) id: string,
   ) {
-    return this.chamados.confirmar(id, papel);
+    return this.chamados.confirmar(usuario, id);
   }
 
   @Patch(":id/corrigir")
   corrigir(
-    @Param("id") id: string,
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: CorrigirResumoDto,
-    @Headers("x-papel") papel: string | undefined,
   ) {
-    return this.chamados.corrigir(id, dto, papel);
+    return this.chamados.corrigir(usuario, id, dto);
   }
 
   @Patch(":id/rejeitar")
   rejeitar(
-    @Param("id") id: string,
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: RejeitarResumoDto,
-    @Headers("x-papel") papel: string | undefined,
   ) {
-    return this.chamados.rejeitar(id, dto.motivo, papel);
+    return this.chamados.rejeitar(usuario, id, dto.motivo);
   }
 }

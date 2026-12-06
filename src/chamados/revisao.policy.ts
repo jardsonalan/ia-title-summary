@@ -1,10 +1,9 @@
 import { ForbiddenException } from "@nestjs/common";
+import { PapelUsuario } from "../generated/prisma/enums.js";
+import { UsuarioAutenticado } from "../usuarios/usuario-autenticado.js";
 
-/** Único papel autorizado a confirmar, corrigir ou rejeitar. */
-export const PAPEL_ATENDENTE = "atendente";
-
-export function assertPodeRevisar(papel: string | undefined): void {
-  if (papel !== PAPEL_ATENDENTE) {
+export function assertPodeRevisar(usuario: UsuarioAutenticado): void {
+  if (usuario.papel !== PapelUsuario.ATENDENTE) {
     throw new ForbiddenException(
       "Somente o papel atendente pode confirmar, corrigir ou rejeitar o resumo",
     );
