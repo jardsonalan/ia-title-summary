@@ -5,6 +5,7 @@ import { ConversasModule } from "./conversas/conversas.module";
 import { IaModule } from "./ia/ia.module";
 import { RagModule } from "./rag/rag.module";
 import { PrismaModule } from "./prisma/prisma.module";
+import { UsuariosModule } from "./usuarios/usuarios.module";
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     ChamadosModule,
     ConversasModule,
     RagModule,
+    UsuariosModule,
   ],
 })
 export class AppModule {}
