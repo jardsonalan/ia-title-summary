@@ -2,9 +2,9 @@ import { Injectable, InternalServerErrorException } from "@nestjs/common";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Pool, PoolClient } from "pg";
+import { EmbeddingService } from "./embedding.service";
 import {
   DocumentoCatalogado,
-  RespostaEmbeddingOllama,
   ResultadoVetorizacao,
   TrechoDocumento,
 } from "./tipos";
@@ -14,10 +14,13 @@ export class VetorizacaoService {
   private readonly pool = new Pool({
     connectionString: process.env.DATABASE_URL,
   });
-  private readonly ollamaUrl = process.env.OLLAMA_URL ?? "http://ollama:11434";
-  private readonly modelo = process.env.EMBEDDING_MODEL ?? "nomic-embed-text";
-  private readonly dimensoes = Number(process.env.EMBEDDING_DIMENSIONS ?? 768);
   private readonly diretorio = process.env.RAG_OUTPUT_DIR ?? "/app/data/rag";
+
+  constructor(private readonly embeddings: EmbeddingService) {}
+
+  private get modelo(): string {
+    return this.embeddings.modelo;
+  }
 
   async executar(): Promise<ResultadoVetorizacao> {
     const documentos = await this.lerDocumentos();
@@ -35,7 +38,7 @@ export class VetorizacaoService {
 
       for (const trecho of trechos) {
         try {
-          const embedding = await this.gerarEmbedding(trecho.texto);
+          const embedding = await this.embeddings.gerar(trecho.texto, "documento");
           await this.salvarTrecho(client, trecho, embedding);
           processados += 1;
         } catch (error: unknown) {
@@ -64,35 +67,6 @@ export class VetorizacaoService {
       trechosProcessados: processados,
       erros,
     };
-  }
-
-  private async gerarEmbedding(texto: string): Promise<number[]> {
-    const resposta = await fetch(`${this.ollamaUrl}/api/embed`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: this.modelo, input: texto }),
-    });
-
-    if (!resposta.ok) {
-      throw new Error(`Ollama respondeu com HTTP ${resposta.status}`);
-    }
-
-    const corpo = (await resposta.json()) as RespostaEmbeddingOllama;
-    const embedding = corpo.embeddings?.[0];
-
-    if (!Array.isArray(embedding)) {
-      throw new Error("Ollama não retornou um embedding");
-    }
-    if (embedding.length !== this.dimensoes) {
-      throw new Error(
-        `Dimensão recebida: ${embedding.length}; esperada: ${this.dimensoes}`,
-      );
-    }
-    if (!embedding.every(Number.isFinite)) {
-      throw new Error("O embedding contém valores inválidos");
-    }
-
-    return embedding;
   }
 
   private async salvarDocumento(

@@ -8,7 +8,26 @@ import {
   StatusChamado,
 } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
-import type { PropostaIa, RegistroChamadoResumo } from "./chamado-resumo.types";
+import type {
+  FonteResumo,
+  PropostaIa,
+  RegistroChamadoResumo,
+} from "./chamado-resumo.types";
+
+/** A coluna é JSON livre no banco: só aceita de volta o que tem a forma esperada. */
+function lerFontes(valor: unknown): FonteResumo[] {
+  if (!Array.isArray(valor)) return [];
+
+  return valor.filter(
+    (item): item is FonteResumo =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as FonteResumo).trechoId === "string" &&
+      typeof (item as FonteResumo).documento === "string" &&
+      typeof (item as FonteResumo).titulo === "string" &&
+      typeof (item as FonteResumo).similaridade === "number",
+  );
+}
 
 /** Última proposta (com a execução que a gerou) e última revisão de cada chamado. */
 const INCLUDE = {
@@ -75,6 +94,7 @@ function toRegistro(chamado: ChamadoCompleto): RegistroChamadoResumo {
       pontosImportantes: proposta.pontosImportantes,
       revisaoHumana: proposta.revisaoHumana,
       modelo: proposta.execucao.modelo ?? "desconhecido",
+      fontes: lerFontes(proposta.fontes),
     },
     resultadoFinal:
       chamado.tituloFinal && chamado.resumoFinal
@@ -126,6 +146,7 @@ export class ChamadosRepository {
               resumo: input.proposta.resumo,
               pontosImportantes: input.proposta.pontosImportantes,
               revisaoHumana: input.proposta.revisaoHumana,
+              fontes: input.proposta.fontes,
             },
           },
         },

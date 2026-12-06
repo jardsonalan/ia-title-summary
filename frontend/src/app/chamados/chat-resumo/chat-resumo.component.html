@@ -115,6 +115,26 @@
                         }
                       </ol>
                     }
+
+                    <h3>Fontes consultadas</h3>
+                    @if ((reg.propostaIa.fontes ?? []).length === 0) {
+                      <p class="estado">
+                        Nenhuma fonte institucional foi recuperada para este
+                        chamado.
+                      </p>
+                    } @else {
+                      <ul class="fontes">
+                        @for (fonte of reg.propostaIa.fontes; track fonte.trechoId) {
+                          <li>
+                            <span>{{ fonte.documento }}</span>
+                            <small>
+                              similaridade
+                              {{ fonte.similaridade * 100 | number: '1.0-0' }}%
+                            </small>
+                          </li>
+                        }
+                      </ul>
+                    }
                   } @else {
                     <label class="campo-edicao">
                       Título
@@ -263,7 +283,7 @@
     @if (erroHistorico()) {
       <p class="erro">{{ erroHistorico() }}</p>
     } @else if (historico().length === 0) {
-      <p class="estado">Nenhum registro nesta execução do backend.</p>
+      <p class="estado">Nenhum registro ainda.</p>
     } @else {
       <ul>
         @for (item of historico(); track item.id) {

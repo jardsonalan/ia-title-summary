@@ -5,8 +5,22 @@ export type StatusChamadoResumo =
   | "aprovado"
   | "rejeitado";
 
+/**
+ * Fonte da base de conhecimento usada na proposta. Guarda só metadados:
+ * o texto do trecho fica em `rag_trechos`, não é copiado para o chamado.
+ * (`type`, não `interface`: precisa ser aceito como JSON pelo Prisma.)
+ */
+export type FonteResumo = {
+  trechoId: string;
+  documento: string;
+  titulo: string;
+  similaridade: number;
+};
+
 export interface PropostaIa extends ResumoChamado {
   modelo: string;
+  /** Vazia quando nenhuma fonte passou do limiar de similaridade. */
+  fontes: FonteResumo[];
 }
 
 export interface RegistroChamadoResumo {

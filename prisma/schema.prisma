@@ -36,6 +36,7 @@ enum ResultadoExecucao {
   TIMEOUT
   INDISPONIVEL
   ERRO
+  CANCELADO
 }
 
 enum EtapaFalha {
@@ -43,6 +44,7 @@ enum EtapaFalha {
   INFERENCIA
   VALIDACAO
   PERSISTENCIA
+  RECUPERACAO
 }
 
 model Usuario {
@@ -89,6 +91,8 @@ model PropostaIa {
   resumo            String   @db.VarChar(300)
   pontosImportantes String[] @default([])
   revisaoHumana     Boolean
+  /// Fontes recuperadas por RAG: [{ trechoId, documento, titulo, similaridade }]. Só metadados, sem o texto do trecho.
+  fontes            Json     @default("[]")
   criadoEm          DateTime @default(now()) @db.Timestamptz
 
   chamado  Chamado    @relation(fields: [chamadoId], references: [id], onDelete: Restrict)

@@ -6,8 +6,10 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Res,
   UseGuards,
 } from "@nestjs/common";
+import type { Response } from "express";
 import { UsuarioAtual } from "../usuarios/usuario-atual.decorator";
 import { UsuarioAtualGuard } from "../usuarios/usuario-atual.guard";
 import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
@@ -31,8 +33,16 @@ export class ChamadosController {
   resumir(
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Body() dto: ResumirChamadoDto,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.chamados.resumir(usuario, dto.texto);
+    // Se a conexão fecha antes de a resposta terminar (o usuário clicou em
+    // "Cancelar"), aborta a chamada ao modelo em vez de seguir até gravar.
+    const cancelamento = new AbortController();
+    response.on("close", () => {
+      if (!response.writableFinished) cancelamento.abort();
+    });
+
+    return this.chamados.resumir(usuario, dto.texto, cancelamento.signal);
   }
 
   @Get()

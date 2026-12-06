@@ -170,6 +170,30 @@ h3 {
   line-height: 1.4;
 }
 
+.fontes {
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.fontes li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.5rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+
+.fontes small {
+  color: var(--muted);
+}
+
 .selo {
   display: inline-flex;
   align-items: center;

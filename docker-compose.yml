@@ -46,6 +46,8 @@ services:
       OLLAMA_TIMEOUT_MS: ${OLLAMA_TIMEOUT_MS:-180000}
       EMBEDDING_MODEL: nomic-embed-text
       EMBEDDING_DIMENSIONS: 768
+      RAG_TOP_K: ${RAG_TOP_K:-3}
+      RAG_SIMILARIDADE_MINIMA: ${RAG_SIMILARIDADE_MINIMA:-0.7}
       RAG_SOURCE_DIR: /app/base-conhecimento
       RAG_OUTPUT_DIR: /app/data/rag
     volumes:

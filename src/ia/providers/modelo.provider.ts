@@ -12,6 +12,8 @@ export interface ConversarInput {
 export interface GerarRespostaInput {
   mensagem: string;
   formato?: "json" | Record<string, unknown>;
+  /** Aborta a chamada ao modelo quando o cliente cancela a requisição. */
+  signal?: AbortSignal;
 }
 
 export interface GerarRespostaOutput {

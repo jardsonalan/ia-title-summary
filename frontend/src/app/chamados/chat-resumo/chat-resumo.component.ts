@@ -1,3 +1,4 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, ElementRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ChamadosService, RegistroChamadoResumo } from '../chamados.service';
@@ -23,7 +24,7 @@ interface Exemplo {
 @Component({
   selector: 'app-chat-resumo',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, DecimalPipe],
   templateUrl: './chat-resumo.component.html',
   styleUrl: './chat-resumo.component.css',
 })
@@ -57,7 +58,19 @@ export class ChatResumoComponent implements OnInit {
   readonly erroHistorico = signal<string | null>(null);
 
   async ngOnInit() {
-    await this.chamados.carregarUsuarios();
+    try {
+      await this.chamados.carregarUsuarios();
+    } catch (error) {
+      // Sem usuário não há como identificar quem age: avisa e não segue.
+      this.erroHistorico.set(
+        error instanceof TypeError
+          ? 'Não foi possível conectar ao servidor. Verifique se o backend está no ar.'
+          : error instanceof Error
+            ? error.message
+            : 'Não foi possível carregar os usuários.',
+      );
+      return;
+    }
     await this.carregarHistorico();
   }
 

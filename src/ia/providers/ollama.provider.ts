@@ -7,6 +7,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import axios from "axios";
+import { OperacaoCanceladaException } from "../operacao-cancelada.exception";
 import {
   AnalisarArquivoInput,
   AnalisarArquivoOutput,
@@ -165,7 +166,7 @@ export class OllamaProvider implements ModeloProvider {
           options: { temperature: 0.2 },
           ...(input.formato ? { format: input.formato } : {}),
         },
-        { timeout },
+        { timeout, signal: input.signal },
       );
 
       const content = response.data.message?.content?.trim();
@@ -183,6 +184,10 @@ export class OllamaProvider implements ModeloProvider {
     } catch (error: unknown) {
       if (error instanceof BadGatewayException) {
         throw error;
+      }
+
+      if (axios.isCancel(error)) {
+        throw new OperacaoCanceladaException();
       }
 
       if (axios.isAxiosError(error)) {

@@ -33,6 +33,17 @@ export interface ResultadoVetorizacao {
   erros: Array<{ trechoId: string; mensagem: string }>;
 }
 
+/** Trecho devolvido pela busca vetorial, já acima do limiar de similaridade. */
+export interface TrechoRecuperado {
+  trechoId: string;
+  /** Nome do arquivo de origem, ex.: `acesso.md`. */
+  documento: string;
+  titulo: string;
+  texto: string;
+  /** Similaridade de cosseno entre 0 e 1 (1 = idêntico). */
+  similaridade: number;
+}
+
 export interface RespostaEmbeddingOllama {
   model: string;
   embeddings: number[][];

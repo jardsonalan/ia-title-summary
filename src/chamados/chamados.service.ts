@@ -21,8 +21,14 @@ import {
   MODELO_PROVIDER,
   type ModeloProvider,
 } from "../ia/providers/modelo.provider";
+import { OperacaoCanceladaException } from "../ia/operacao-cancelada.exception";
+import { BuscaService } from "../rag/busca.service";
+import type { TrechoRecuperado } from "../rag/tipos";
 import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
-import type { RegistroChamadoResumo } from "./chamado-resumo.types";
+import type {
+  FonteResumo,
+  RegistroChamadoResumo,
+} from "./chamado-resumo.types";
 import { isChamadoCategoria, type ChamadoCategoria } from "./chamado.categoria";
 import { ChamadosRepository, type ResultadoFinal } from "./chamados.repository";
 import { buildClassificacaoPrompt } from "./classificacao.prompt";
@@ -38,6 +44,9 @@ export interface ClassificacaoResultado {
 }
 
 function resultadoDoErro(erro: unknown): ResultadoExecucao {
+  if (erro instanceof OperacaoCanceladaException) {
+    return ResultadoExecucao.CANCELADO;
+  }
   if (erro instanceof GatewayTimeoutException) return ResultadoExecucao.TIMEOUT;
   if (erro instanceof ServiceUnavailableException) {
     return ResultadoExecucao.INDISPONIVEL;
@@ -57,6 +66,7 @@ export class ChamadosService {
     @Inject(MODELO_PROVIDER)
     private readonly modelo: ModeloProvider,
     private readonly repository: ChamadosRepository,
+    private readonly busca: BuscaService,
   ) {}
 
   async classificar(textoOriginal: string): Promise<ClassificacaoResultado> {
@@ -75,6 +85,7 @@ export class ChamadosService {
   async resumir(
     usuario: UsuarioAutenticado,
     textoOriginal: string,
+    signal?: AbortSignal,
   ): Promise<RegistroChamadoResumo> {
     const texto = textoOriginal.trim();
 
@@ -86,12 +97,20 @@ export class ChamadosService {
       operacao: OperacaoIa.RESUMIR,
       promptVersao: RESUMO_PROMPT_VERSAO,
     };
+
+    // Recuperação (RAG) antes da inferência, para que `duracaoMs` continue
+    // medindo só o modelo de geração.
+    const inicioRecuperacao = Date.now();
+    const trechos = await this.recuperarContexto(texto, base, signal);
+    const recuperacaoMs = Date.now() - inicioRecuperacao;
+
     const inicio = Date.now();
 
     let resultado;
     try {
       resultado = await this.modelo.gerar({
-        mensagem: buildResumoPrompt(texto),
+        mensagem: buildResumoPrompt(texto, trechos),
+        signal,
         formato: {
           type: "object",
           properties: {
@@ -127,6 +146,18 @@ export class ChamadosService {
       tokensSaida: resultado.tokensSaida,
     };
 
+    // O cliente pode ter cancelado enquanto o modelo terminava a resposta.
+    // Nesse caso nada é gravado: o usuário não vai ver nem revisar o resultado.
+    if (signal?.aborted) {
+      await this.repository.registrarExecucao({
+        ...metricas,
+        resultado: ResultadoExecucao.CANCELADO,
+        etapaFalha: EtapaFalha.PERSISTENCIA,
+        categoriaErro: "cancelado_antes_de_salvar",
+      });
+      throw new OperacaoCanceladaException();
+    }
+
     const interpretado = interpretarResumo(resultado.resposta);
 
     if (!interpretado) {
@@ -146,6 +177,15 @@ export class ChamadosService {
       resumo: interpretado.resumo,
       pontosImportantes: interpretado.pontosImportantes,
       revisaoHumana: texto.length < 40 ? true : interpretado.revisaoHumana,
+      // Só metadados da fonte: o texto do trecho não é copiado para o chamado.
+      fontes: trechos.map(
+        ({ trechoId, documento, titulo, similaridade }): FonteResumo => ({
+          trechoId,
+          documento,
+          titulo,
+          similaridade: Number(similaridade.toFixed(4)),
+        }),
+      ),
     };
 
     try {
@@ -166,6 +206,8 @@ export class ChamadosService {
           tokensEntrada: resultado.tokensEntrada,
           tokensSaida: resultado.tokensSaida,
           revisaoHumana: proposta.revisaoHumana,
+          fontes: proposta.fontes.length,
+          recuperacaoMs,
         }),
       );
 
@@ -249,6 +291,39 @@ export class ChamadosService {
   }
 
   // ---------------------------------------------------------------- privados
+
+  /**
+   * Busca trechos da base de conhecimento. O RAG melhora o resumo, mas não é
+   * requisito dele: se a busca falha, o resumo segue sem fontes e a falha
+   * fica registrada em `execucoes_ia`. Cancelamento, ao contrário, interrompe
+   * tudo.
+   */
+  private async recuperarContexto(
+    texto: string,
+    base: { operacao: OperacaoIa; promptVersao: string },
+    signal?: AbortSignal,
+  ): Promise<TrechoRecuperado[]> {
+    try {
+      return await this.busca.buscar(texto, signal);
+    } catch (erro) {
+      await this.repository.registrarExecucao({
+        ...base,
+        resultado: resultadoDoErro(erro),
+        etapaFalha: EtapaFalha.RECUPERACAO,
+        categoriaErro: nomeDoErro(erro),
+      });
+
+      if (erro instanceof OperacaoCanceladaException) throw erro;
+
+      this.logger.warn(
+        JSON.stringify({
+          evento: "recuperacao_indisponivel",
+          categoriaErro: nomeDoErro(erro),
+        }),
+      );
+      return [];
+    }
+  }
 
   private async revisar(
     usuario: UsuarioAutenticado,

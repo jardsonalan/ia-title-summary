@@ -1,11 +1,20 @@
 import { Injectable, computed, signal } from '@angular/core';
 
+/** Trecho da base institucional usado como contexto (só metadados). */
+export interface FonteResumo {
+  trechoId: string;
+  documento: string;
+  titulo: string;
+  similaridade: number;
+}
+
 export interface ResumoChamado {
   titulo: string;
   resumo: string;
   pontosImportantes: string[];
   revisaoHumana: boolean;
   modelo: string;
+  fontes?: FonteResumo[];
 }
 
 export type StatusChamadoResumo = 'proposto' | 'aprovado' | 'rejeitado';

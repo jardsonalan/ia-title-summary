@@ -1,7 +1,9 @@
 import { GatewayTimeoutException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { PapelUsuario } from "../generated/prisma/enums.js";
+import { OperacaoCanceladaException } from "../ia/operacao-cancelada.exception";
 import { MODELO_PROVIDER } from "../ia/providers/modelo.provider";
+import { BuscaService } from "../rag/busca.service";
 import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
 import { ChamadosRepository } from "./chamados.repository";
 import { ChamadosService } from "./chamados.service";
@@ -28,6 +30,7 @@ const TEXTO = "Não consigo emitir a segunda via do boleto no portal do aluno.";
 
 describe("ChamadosService", () => {
   const gerar = vi.fn();
+  const buscar = vi.fn();
   const repository = {
     registrarExecucao: vi.fn(),
     criarComProposta: vi.fn(),
@@ -40,6 +43,7 @@ describe("ChamadosService", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     repository.registrarExecucao.mockResolvedValue(undefined);
+    buscar.mockResolvedValue([]);
     repository.criarComProposta.mockImplementation(async (input) => ({
       id: "chamado-1",
       solicitanteId: input.solicitanteId,
@@ -58,6 +62,7 @@ describe("ChamadosService", () => {
         ChamadosService,
         { provide: ChamadosRepository, useValue: repository },
         { provide: MODELO_PROVIDER, useValue: { gerar } },
+        { provide: BuscaService, useValue: { buscar } },
       ],
     }).compile();
 
@@ -173,6 +178,135 @@ describe("ChamadosService", () => {
         "obrigatório",
       );
       expect(gerar).not.toHaveBeenCalled();
+    });
+
+    it("repassa o signal e o formato estruturado ao modelo", async () => {
+      gerar.mockResolvedValue({ resposta: RESPOSTA_VALIDA, modelo: "m" });
+      const cancelamento = new AbortController();
+
+      await service.resumir(solicitante, TEXTO, cancelamento.signal);
+
+      expect(gerar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          signal: cancelamento.signal,
+          formato: expect.objectContaining({ type: "object" }),
+        }),
+      );
+    });
+
+    describe("RAG", () => {
+      const trecho = {
+        trechoId: "abc-0",
+        documento: "acesso.md",
+        titulo: "acesso",
+        texto: "O usuário deve utilizar a opção “Esqueci minha senha”.",
+        similaridade: 0.71234567,
+      };
+
+      it("envia o contexto no prompt e grava só os metadados das fontes", async () => {
+        buscar.mockResolvedValue([trecho]);
+        gerar.mockResolvedValue({ resposta: RESPOSTA_VALIDA, modelo: "m" });
+
+        const registro = await service.resumir(solicitante, TEXTO);
+
+        const { mensagem } = gerar.mock.calls[0][0];
+        expect(mensagem).toContain("<contexto>");
+        expect(mensagem).toContain("[fonte: acesso.md]");
+
+        const { proposta } = repository.criarComProposta.mock.calls[0][0];
+        expect(proposta.fontes).toEqual([
+          {
+            trechoId: "abc-0",
+            documento: "acesso.md",
+            titulo: "acesso",
+            similaridade: 0.7123,
+          },
+        ]);
+        expect(JSON.stringify(proposta.fontes)).not.toContain("Esqueci");
+        expect(registro.propostaIa.fontes).toHaveLength(1);
+      });
+
+      it("sem fonte recuperada, o prompt não traz contexto e fontes fica vazio", async () => {
+        buscar.mockResolvedValue([]);
+        gerar.mockResolvedValue({ resposta: RESPOSTA_VALIDA, modelo: "m" });
+
+        await service.resumir(solicitante, TEXTO);
+
+        expect(gerar.mock.calls[0][0].mensagem).not.toContain("<contexto>");
+        expect(
+          repository.criarComProposta.mock.calls[0][0].proposta.fontes,
+        ).toEqual([]);
+      });
+
+      it("a falha da busca não derruba o resumo e fica registrada na etapa RECUPERACAO", async () => {
+        buscar.mockRejectedValue(new Error("ollama fora"));
+        gerar.mockResolvedValue({ resposta: RESPOSTA_VALIDA, modelo: "m" });
+
+        await expect(service.resumir(solicitante, TEXTO)).resolves.toMatchObject(
+          { status: "proposto" },
+        );
+
+        expect(repository.registrarExecucao).toHaveBeenCalledWith(
+          expect.objectContaining({
+            resultado: "ERRO",
+            etapaFalha: "RECUPERACAO",
+          }),
+        );
+        expect(
+          repository.criarComProposta.mock.calls[0][0].proposta.fontes,
+        ).toEqual([]);
+      });
+
+      it("cancelar durante a busca interrompe tudo e não consulta o modelo", async () => {
+        buscar.mockRejectedValue(new OperacaoCanceladaException());
+
+        await expect(service.resumir(solicitante, TEXTO)).rejects.toThrow(
+          "cancelada",
+        );
+
+        expect(gerar).not.toHaveBeenCalled();
+        expect(repository.criarComProposta).not.toHaveBeenCalled();
+        expect(repository.registrarExecucao).toHaveBeenCalledWith(
+          expect.objectContaining({
+            resultado: "CANCELADO",
+            etapaFalha: "RECUPERACAO",
+          }),
+        );
+      });
+    });
+
+    it("registra CANCELADO e não cria chamado se o cliente cancela durante a inferência", async () => {
+      gerar.mockRejectedValue(new OperacaoCanceladaException());
+
+      await expect(service.resumir(solicitante, TEXTO)).rejects.toThrow(
+        "cancelada",
+      );
+      expect(repository.criarComProposta).not.toHaveBeenCalled();
+      expect(repository.registrarExecucao).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultado: "CANCELADO",
+          etapaFalha: "INFERENCIA",
+        }),
+      );
+    });
+
+    it("não grava o chamado se o cliente cancela depois de o modelo responder", async () => {
+      const cancelamento = new AbortController();
+      gerar.mockImplementation(async () => {
+        cancelamento.abort();
+        return { resposta: RESPOSTA_VALIDA, modelo: "m" };
+      });
+
+      await expect(
+        service.resumir(solicitante, TEXTO, cancelamento.signal),
+      ).rejects.toThrow("cancelada");
+      expect(repository.criarComProposta).not.toHaveBeenCalled();
+      expect(repository.registrarExecucao).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultado: "CANCELADO",
+          categoriaErro: "cancelado_antes_de_salvar",
+        }),
+      );
     });
   });
 

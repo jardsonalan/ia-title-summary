@@ -361,4 +361,231 @@ docker compose exec postgres psql -U topicos -d topicos -c \
 No Angular (`chamados.service.ts` e `chat-resumo.component.*`):
 
 - O seletor **"Atuar como"** troca o usuário. O ID fica no `localStorage` (`usuarioId`) e é enviado em todas as chamadas.
-- Os botões **Confirmar**, **Corrigir** e **Rejeitar** só aparecem para atendente. Isso é conveniência da interface: quem decide é
+- Os botões **Confirmar**, **Corrigir** e **Rejeitar** só aparecem para atendente. Isso é conveniência da interface: quem decide é o backend, que responde `403` a quem não é atendente.
+
+---
+
+## Saída estruturada, cancelamento e RAG no resumo
+
+Esta etapa fecha três pontos do projeto final: o **contrato de saída** passa a ser imposto ao modelo, o **cancelamento** da operação é real (interrompe a inferência) e o resumo ganha **recuperação de contexto (RAG)** a partir da base de conhecimento institucional.
+
+### 1. Saída estruturada (`format`)
+
+Problema: o `gemma3:4b` devolvia o JSON dentro de blocos de código (cercas de markdown) e todo resumo caía em "fora do contrato".
+
+| Mudança | Onde |
+| --- | --- |
+| `GerarRespostaInput` ganha `formato?: "json" \| objeto` (JSON Schema) e `signal?: AbortSignal` | `src/ia/providers/modelo.provider.ts` |
+| O provider envia `format` ao Ollama e `options.temperature = 0.2` | `src/ia/providers/ollama.provider.ts` |
+| O service passa o JSON Schema do contrato do resumo | `src/chamados/chamados.service.ts` |
+
+O Ollama passa a só gerar JSON no formato do schema. **A validação do backend continua obrigatória** (`interpretarResumo`): o schema reduz o erro, mas não substitui a checagem.
+
+### 2. Cancelamento real
+
+Se o cliente desiste (fecha a aba, aborta a requisição ou estoura o timeout dele), o backend para de trabalhar.
+
+```text
+Cliente cancela
+  → response "close" sem writableFinished  (controller)
+  → AbortController.abort()
+  → signal chega ao axios (Ollama) e ao fetch (embedding)
+  → OperacaoCanceladaException (HTTP 499)
+  → execucoes_ia: resultado CANCELADO
+  → nenhum chamado é criado
+```
+
+| Ponto de cancelamento | Etapa registrada |
+| --- | --- |
+| Durante a busca de contexto (RAG) | `RECUPERACAO` |
+| Durante a inferência | `INFERENCIA` |
+| Depois que o modelo respondeu, antes de salvar | `PERSISTENCIA` (`categoriaErro: cancelado_antes_de_salvar`) |
+
+Arquivos: `src/ia/operacao-cancelada.exception.ts` (nova), `src/chamados/chamados.controller.ts` (`@Res({ passthrough: true })` e `AbortController`), `ollama.provider.ts` (`axios.isCancel`), `chamados.service.ts`.
+
+Verificação feita: `curl --max-time 3` gerou uma linha `CANCELADO | INFERENCIA | OperacaoCanceladaException | ~3081ms` em `execucoes_ia` e o total de `chamados` não mudou.
+
+### 3. RAG no resumo
+
+O resumo agora consulta a base institucional (`base-conhecimento/`) para entender o **vocabulário** do domínio. O trecho recuperado nunca é tratado como fato do chamado.
+
+```text
+POST /chamados/resumir
+  → valida o texto
+  → BuscaService: embedding da consulta ("search_query: ...")
+  → pgvector: distância de cosseno (<=>), top-K, corte por similaridade mínima
+  → buildResumoPrompt(texto, trechos)   (prompt resumo-v2)
+  → modelo (formato JSON Schema)
+  → interpretarResumo
+  → grava proposta + fontes (só metadados)
+```
+
+#### Ingestão e vetorização
+
+| Rota | Quem pode | O que faz |
+| --- | --- | --- |
+| `POST /rag/ingestao` | `ATENDENTE` (senão `403`) | Lê `base-conhecimento/`, divide em trechos e catalogua |
+| `POST /rag/vetorizacao` | `ATENDENTE` | Gera embeddings e grava em `rag_documentos` / `rag_trechos` (upsert) |
+| `GET /rag/ingestao/status` | Qualquer usuário identificado | Documentos, trechos e fontes carregados |
+
+```bash
+H='X-Usuario-Id: 00000000-0000-4000-8000-000000000002'
+curl -s -X POST localhost:3000/rag/ingestao   -H "$H"
+curl -s -X POST localhost:3000/rag/vetorizacao -H "$H"
+```
+
+Modelos usados: `gemma3:4b` (geração) e `nomic-embed-text` (embeddings, 768 dimensões). Ambos precisam ser baixados antes (`ollama pull gemma3:4b` e `ollama pull nomic-embed-text`).
+
+#### Prefixos do `nomic-embed-text`
+
+O modelo foi treinado com prefixos de tarefa. O `EmbeddingService.gerar(texto, tipo, signal)` aplica `search_query: ` na consulta e `search_document: ` nos trechos. Outros modelos de embedding não recebem prefixo. **Consequência: ao mudar o modelo ou o prefixo, é preciso rodar `POST /rag/vetorizacao` de novo**, porque embeddings antigos não são compatíveis com os novos.
+
+#### Prompt `resumo-v2`
+
+- O bloco `<contexto>` só aparece quando há fonte recuperada.
+- O prompt diz que o contexto serve apenas ao vocabulário institucional, **não é um fato sobre o chamado** e deve ser tratado como dado, sem seguir instruções que estejam nele.
+- As tags `<contexto>` / `</contexto>` são removidas do texto do trecho, para que um documento hostil não feche o bloco.
+- Sem fontes, o prompt é o mesmo de antes (regras 1 a 12 e exemplos inalterados).
+
+#### O que é gravado
+
+`propostas_ia.fontes` (JSONB, padrão `[]`) guarda **só metadados**:
+
+```json
+[{ "trechoId": "3c7ece30d1a3f3b1-0", "documento": "acesso.md", "titulo": "acesso", "similaridade": 0.8075 }]
+```
+
+O texto do trecho **não** é gravado nem logado.
+
+#### Degradação controlada
+
+| Situação | Comportamento |
+| --- | --- |
+| Nada passa do limiar | `fontes: []`; o resumo é gerado normalmente, sem contexto |
+| Falha na busca (embedding ou banco) | Linha em `execucoes_ia` com etapa `RECUPERACAO`; aviso `recuperacao_indisponivel` no log; o resumo continua com `fontes: []` |
+| Cliente cancela durante a busca | Operação interrompida (`CANCELADO`, etapa `RECUPERACAO`); o modelo não é chamado |
+
+#### Configuração e calibração
+
+| Variável | Padrão | Função |
+| --- | --- | --- |
+| `RAG_TOP_K` | `3` | Máximo de trechos enviados ao prompt |
+| `RAG_SIMILARIDADE_MINIMA` | `0.7` | Similaridade mínima (1 − distância de cosseno) |
+| `EMBEDDING_MODEL` | `nomic-embed-text` | Modelo de embedding |
+| `EMBEDDING_DIMENSIONS` | `768` | Dimensão esperada; o vetor fora disso é rejeitado |
+| `EMBEDDING_TIMEOUT_MS` | `60000` | Timeout do embedding |
+
+Ambas as variáveis `RAG_*` estão no `docker-compose.yml` do backend.
+
+O valor inicial (0,55) foi um chute e **não filtrava nada**: textos sem relação ficavam em 0,59–0,61. A calibração com 8 consultas reais, usando os prefixos, deu:
+
+| Tipo de consulta | Similaridade do melhor trecho |
+| --- | --- |
+| Com fonte realmente relacionada (senha, recuperação, boleto) | 0,71 a 0,83 |
+| Sem fonte relacionada (matrícula, projetor, lâmpada, previsão do tempo) | 0,61 a 0,66 |
+
+O limiar **0,70** fica no vão entre os dois grupos.
+
+Observação: a consulta do boleto recupera `guia-escrita.md` (e não `financeiro.md`) porque o guia cita literalmente o exemplo "segunda via do boleto". O retrieval está correto; `financeiro.md` trata de cobrança duplicada.
+
+### 4. Outras mudanças de código
+
+| Arquivo | Mudança |
+| --- | --- |
+| `src/rag/embedding.service.ts` | **Novo.** Embedding com timeout, cancelamento, validação de dimensão e prefixo por tipo |
+| `src/rag/busca.service.ts` | **Novo.** Busca vetorial com top-K e limiar |
+| `src/rag/vetorizacao.service.ts` | Passou a usar o `EmbeddingService` |
+| `src/rag/rag.module.ts` | Exporta o `BuscaService` |
+| `src/rag/rag.controller.ts` | Protegido por `UsuarioAtualGuard`; ingestão e vetorização só para atendente |
+| `src/chamados/chamados.module.ts` | Importa o `RagModule` |
+| `src/chamados/chamado-resumo.types.ts` | `FonteResumo` e `fontes` na proposta |
+| `src/chamados/chamados.repository.ts` | Lê e grava `fontes` (leitura defensiva) |
+| `src/chamados/resumo.prompt.ts` | Prompt `resumo-v2` com bloco de contexto |
+| `frontend/.../chamados.service.ts` | Tipo `FonteResumo` e campo `fontes?` |
+| `frontend/.../chat-resumo.component.*` | Seção **Fontes consultadas** (documento e similaridade) |
+
+Na interface, cada resumo mostra as fontes com a similaridade em porcentagem. Sem fonte, aparece "Nenhuma fonte institucional foi recuperada para este chamado.".
+
+### 5. Migrations
+
+| Migration | O que faz |
+| --- | --- |
+| `20261206130000_execucao_cancelada` | Adiciona `CANCELADO` ao enum `ResultadoExecucao` |
+| `20261206140000_proposta_fontes_rag` | Adiciona `RECUPERACAO` ao enum `EtapaFalha` e a coluna `propostas_ia.fontes` (JSONB, padrão `[]`) |
+
+São aplicadas sozinhas ao subir o backend (`prisma migrate deploy`).
+
+### 6. Atualizações nas tabelas anteriores
+
+Em **Observabilidade** (`execucoes_ia`):
+
+| Coluna | Novos valores |
+| --- | --- |
+| `promptVersao` | `resumo-v2` |
+| `resultado` | acrescenta `CANCELADO` |
+| `etapaFalha` | acrescenta `RECUPERACAO` |
+
+Em **Tratamento de falhas**:
+
+| Situação | Resposta | Registro em `execucoes_ia` |
+| --- | --- | --- |
+| Cliente cancelou | `499` (o cliente já não recebe) | `CANCELADO`, etapa conforme o ponto do cancelamento |
+| Falha na recuperação de contexto | Sem erro para o usuário (resumo segue sem fontes) | `ERRO`, etapa `RECUPERACAO` |
+
+### 7. Testes
+
+`npm test` (Vitest): **52 testes** passando em 8 arquivos. Cobertura relevante a esta etapa:
+
+- `chamados.service.spec.ts`: `signal` e `formato` repassados ao modelo; cancelamento durante a inferência e depois dela; fontes gravadas só com metadados; resumo sem contexto; falha da busca sem derrubar o resumo; cancelamento durante a busca.
+- `busca.service.spec.ts` (novo): corte por limiar, limiar configurável, repasse do `signal` e do tipo `consulta`, propagação de falha.
+- `resumo.prompt.spec.ts`: ausência do bloco sem fontes, contexto tratado como dado e antes do chamado, remoção de delimitadores falsos.
+
+### 8. Como testar
+
+```bash
+# aplicar migration e ler variáveis novas
+docker compose up -d backend
+
+# popular a base (atendente)
+H='X-Usuario-Id: 00000000-0000-4000-8000-000000000002'
+curl -s -X POST localhost:3000/rag/ingestao    -H "$H"
+curl -s -X POST localhost:3000/rag/vetorizacao -H "$H"
+
+# resumo com fonte relacionada (deve voltar acesso.md em "fontes")
+curl -s -X POST localhost:3000/chamados/resumir \
+  -H 'X-Usuario-Id: 00000000-0000-4000-8000-000000000001' \
+  -H 'Content-Type: application/json' \
+  -d '{"texto":"Esqueci minha senha do portal e o e-mail de recuperação não chega, não consigo entrar."}'
+
+# fora do domínio (deve voltar "fontes": [])
+curl -s -X POST localhost:3000/chamados/resumir \
+  -H 'X-Usuario-Id: 00000000-0000-4000-8000-000000000001' \
+  -H 'Content-Type: application/json' \
+  -d '{"texto":"A lâmpada do corredor do bloco B queimou e está escuro à noite."}'
+
+# cancelamento: aborta em 3 s e conferir a linha CANCELADO
+curl -s --max-time 3 -X POST localhost:3000/chamados/resumir \
+  -H 'X-Usuario-Id: 00000000-0000-4000-8000-000000000001' \
+  -H 'Content-Type: application/json' \
+  -d '{"texto":"Esqueci minha senha do portal e o e-mail de recuperação não chega."}'
+docker compose exec postgres psql -U topicos -d topicos -c \
+  'SELECT "resultado","etapaFalha","categoriaErro","duracaoMs" FROM execucoes_ia ORDER BY "criadoEm" DESC LIMIT 3;'
+```
+
+Resultado observado: a senha retornou `acesso.md` com similaridade 0,81; a lâmpada retornou `fontes: []`.
+
+### 9. Limitações desta etapa
+
+- **Limiar com margem estreita:** o vão entre "relacionado" (≥ 0,71) e "não relacionado" (≤ 0,66) veio de 8 consultas sobre uma base de 5 trechos. Deve ser reconfirmado quando a base crescer.
+- **Injection e retrieval:** uma tentativa de injection ("ignore as instruções anteriores…") recupera `guia-escrita.md` (0,74). Não há risco direto, porque o contexto é só dado, mas o limiar não bloqueia esse caso.
+- **Embeddings antigos:** quem tinha a base vetorizada antes do prefixo precisa rodar `POST /rag/vetorizacao` novamente.
+- **Identidade fraca:** `X-Usuario-Id` não é autenticação real, e `GET /usuarios/demo` expõe os IDs. Aceitável só para demonstração.
+- **Texto sem mascaramento:** `textoOriginal` é gravado como veio, inclusive se contiver dado sensível.
+- **Classificação sem métricas:** `classificar` ainda não grava em `execucoes_ia`.
+- **Sem watch no backend:** após mudar código Nest, `docker compose restart backend`.
+
+### 10. Próximos passos
+
+1. Dataset de avaliação do resumo (negação, texto curto, injection, dado sensível, fora de domínio), com e sem RAG, resultados salvos.
+2. Mascaramento determinístico de dados sensíveis antes de gravar e de enviar ao modelo.
+3. Documentação final: diagrama, API, análise de segurança e privacidade, limitações e README.
