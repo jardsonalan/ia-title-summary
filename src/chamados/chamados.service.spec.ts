@@ -48,6 +48,8 @@ describe("ChamadosService", () => {
       id: "chamado-1",
       solicitanteId: input.solicitanteId,
       textoOriginal: input.textoOriginal,
+      anexo: input.anexo ?? null,
+      origensEvidencia: input.origensEvidencia ?? ["texto_chamado"],
       propostaIa: { ...input.proposta, modelo: input.execucao.modelo },
       resultadoFinal: null,
       status: "proposto",
@@ -175,9 +177,12 @@ describe("ChamadosService", () => {
 
     it("não consulta o modelo quando o texto fica vazio", async () => {
       await expect(service.resumir(solicitante, "   ")).rejects.toThrow(
-        "obrigatório",
+        /texto do chamado ou anexe/i,
       );
       expect(gerar).not.toHaveBeenCalled();
+      expect(repository.registrarExecucao).toHaveBeenCalledWith(
+        expect.objectContaining({ etapaFalha: "ENTRADA" }),
+      );
     });
 
     it("repassa o signal e o formato estruturado ao modelo", async () => {
@@ -270,6 +275,121 @@ describe("ChamadosService", () => {
           expect.objectContaining({
             resultado: "CANCELADO",
             etapaFalha: "RECUPERACAO",
+          }),
+        );
+      });
+    });
+
+    describe("multimodal", () => {
+      it("inclui TXT no prompt, grava só metadados e marca as origens", async () => {
+        gerar.mockResolvedValue({ resposta: RESPOSTA_VALIDA, modelo: "m" });
+        const arquivo = {
+          fieldname: "arquivo",
+          originalname: "erro.txt",
+          encoding: "7bit",
+          mimetype: "text/plain",
+          size: 20,
+          buffer: Buffer.from("Portal retornou HTTP 503"),
+          destination: "",
+          filename: "",
+          path: "",
+          stream: undefined as never,
+        };
+
+        const registro = await service.resumir(solicitante, {
+          texto: "Segue o log do portal.",
+          arquivo,
+        });
+
+        expect(gerar.mock.calls[0][0].mensagem).toContain("HTTP 503");
+        expect(gerar.mock.calls[0][0].imagemBase64).toBeUndefined();
+        expect(registro.anexo).toMatchObject({
+          nome: "erro.txt",
+          tipo: "TEXTO",
+        });
+        expect(registro.origensEvidencia).toEqual([
+          "texto_chamado",
+          "anexo_txt",
+        ]);
+        expect(registro.propostaIa.revisaoHumana).toBe(true);
+        expect(JSON.stringify(repository.criarComProposta.mock.calls[0][0]))
+          .not.toContain("HTTP 503");
+      });
+
+      it("envia imagem em base64, exige descricaoAcessivel do modelo e revisão humana", async () => {
+        const respostaComDescricao = JSON.stringify({
+          titulo: "Erro de senha no login",
+          resumo:
+            "A captura mostra a mensagem Senha inválida na tela de login do portal.",
+          pontosImportantes: ["Mensagem Senha inválida na tela"],
+          revisaoHumana: true,
+          descricaoAcessivel:
+            "Tela de login com faixa vermelha e o texto Senha inválida.",
+        });
+        gerar.mockResolvedValue({
+          resposta: respostaComDescricao,
+          modelo: "vision",
+        });
+        const arquivo = {
+          fieldname: "arquivo",
+          originalname: "tela.png",
+          encoding: "7bit",
+          mimetype: "image/png",
+          size: 3,
+          buffer: Buffer.from([1, 2, 3]),
+          destination: "",
+          filename: "",
+          path: "",
+          stream: undefined as never,
+        };
+
+        const registro = await service.resumir(solicitante, {
+          texto: "Erro no login",
+          arquivo,
+        });
+
+        expect(gerar.mock.calls[0][0].imagemBase64).toBe(
+          Buffer.from([1, 2, 3]).toString("base64"),
+        );
+        expect(gerar.mock.calls[0][0].formato.required).toContain(
+          "descricaoAcessivel",
+        );
+        expect(registro.anexo?.tipo).toBe("IMAGEM");
+        expect(registro.anexo?.descricaoAcessivel).toContain("Senha inválida");
+        expect(registro.propostaIa.revisaoHumana).toBe(true);
+        expect(registro.origensEvidencia).toEqual([
+          "texto_chamado",
+          "anexo_imagem",
+          "descricao_acessivel",
+        ]);
+      });
+
+      it("rejeita imagem quando o modelo omite a descrição acessível", async () => {
+        gerar.mockResolvedValue({ resposta: RESPOSTA_VALIDA, modelo: "vision" });
+
+        await expect(
+          service.resumir(solicitante, {
+            texto: "Veja a captura",
+            arquivo: {
+              fieldname: "arquivo",
+              originalname: "x.png",
+              encoding: "7bit",
+              mimetype: "image/png",
+              size: 1,
+              buffer: Buffer.from([1]),
+              destination: "",
+              filename: "",
+              path: "",
+              stream: undefined as never,
+            },
+          }),
+        ).rejects.toThrow(/fora do contrato/i);
+
+        expect(repository.criarComProposta).not.toHaveBeenCalled();
+        expect(repository.registrarExecucao).toHaveBeenCalledWith(
+          expect.objectContaining({
+            resultado: "FORA_DO_CONTRATO",
+            etapaFalha: "VALIDACAO",
           }),
         );
       });

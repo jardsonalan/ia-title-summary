@@ -1,9 +1,16 @@
+import { DESCRICAO_ACESSIVEL_LIMITE } from "./anexo-chamado";
+
 export interface ResumoChamado {
   titulo: string;
   resumo: string;
   pontosImportantes: string[];
   revisaoHumana: boolean;
 }
+
+/** Resumo + descrição acessível gerada pela visão (só quando há imagem). */
+export type ResumoInterpretado = ResumoChamado & {
+  descricaoAcessivel?: string;
+};
 
 function textoLimitado(
   valor: unknown,
@@ -64,7 +71,10 @@ export function validarCamposResumo(
   };
 }
 
-export function interpretarResumo(resposta: string): ResumoChamado | null {
+export function interpretarResumo(
+  resposta: string,
+  opcoes: { exigirDescricaoAcessivel?: boolean } = {},
+): ResumoInterpretado | null {
   let bruto: unknown;
 
   try {
@@ -77,5 +87,20 @@ export function interpretarResumo(resposta: string): ResumoChamado | null {
     return null;
   }
 
-  return validarCamposResumo(bruto as Record<string, unknown>);
+  const dados = bruto as Record<string, unknown>;
+  const base = validarCamposResumo(dados);
+  if (!base) return null;
+
+  if (!opcoes.exigirDescricaoAcessivel) {
+    return base;
+  }
+
+  const descricaoAcessivel = textoLimitado(
+    dados.descricaoAcessivel,
+    1,
+    DESCRICAO_ACESSIVEL_LIMITE,
+  );
+  if (!descricaoAcessivel) return null;
+
+  return { ...base, descricaoAcessivel };
 }

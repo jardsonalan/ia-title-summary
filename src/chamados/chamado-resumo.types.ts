@@ -1,3 +1,4 @@
+import type { OrigemEvidencia } from "./anexo-chamado";
 import type { ResumoChamado } from "./resumo.chamado";
 
 export type StatusChamadoResumo =
@@ -17,6 +18,14 @@ export type FonteResumo = {
   similaridade: number;
 };
 
+/** Metadados do anexo. O conteúdo do arquivo nunca é persistido. */
+export type AnexoChamadoMeta = {
+  nome: string;
+  mime: string;
+  tipo: "TEXTO" | "IMAGEM";
+  descricaoAcessivel: string | null;
+};
+
 export interface PropostaIa extends ResumoChamado {
   modelo: string;
   /** Vazia quando nenhuma fonte passou do limiar de similaridade. */
@@ -28,6 +37,9 @@ export interface RegistroChamadoResumo {
   solicitanteId: string;
   solicitanteNome?: string;
   textoOriginal: string;
+  anexo: AnexoChamadoMeta | null;
+  /** Origens usadas: texto_chamado, anexo_txt, anexo_imagem, descricao_acessivel. */
+  origensEvidencia: OrigemEvidencia[];
   propostaIa: PropostaIa;
   /** null enquanto ainda não houve confirmação/correção */
   resultadoFinal: Omit<ResumoChamado, "revisaoHumana"> | null;

@@ -6,6 +6,7 @@ import { ChamadosService, RegistroChamadoResumo } from '../chamados.service';
 interface Turno {
   id: number;
   texto: string;
+  anexoNome?: string;
   status: 'loading' | 'done' | 'error' | 'cancelled';
   registro?: RegistroChamadoResumo;
   erro?: string;
@@ -15,6 +16,9 @@ interface Exemplo {
   rotulo: string;
   texto: string;
 }
+
+const ANEXO_TIPOS =
+  'text/plain,image/png,image/jpeg,image/webp,.txt,.png,.jpg,.jpeg,.webp';
 
 /** Área do SOLICITANTE: abre chamados e acompanha os próprios. A revisão fica na fila do atendente. */
 @Component({
@@ -28,9 +32,11 @@ export class ChatResumoComponent implements OnInit {
   private readonly chamados = inject(ChamadosService);
   private readonly fim = viewChild<ElementRef<HTMLElement>>('fim');
   private readonly campo = viewChild<ElementRef<HTMLTextAreaElement>>('campo');
+  private readonly inputArquivo = viewChild<ElementRef<HTMLInputElement>>('arquivo');
   private abortController?: AbortController;
   private proximoId = 1;
 
+  readonly tiposAceitos = ANEXO_TIPOS;
   readonly exemplos: Exemplo[] = [
     {
       rotulo: 'Chamado objetivo',
@@ -48,10 +54,16 @@ export class ChatResumoComponent implements OnInit {
   ];
 
   texto = '';
+  arquivo: File | null = null;
   readonly turnos = signal<Turno[]>([]);
   readonly enviando = signal(false);
   readonly historico = signal<RegistroChamadoResumo[]>([]);
   readonly erroHistorico = signal<string | null>(null);
+
+  get podeEnviar(): boolean {
+    if (this.enviando()) return false;
+    return Boolean(this.texto.trim() || this.arquivo);
+  }
 
   async ngOnInit() {
     await this.carregarHistorico();
@@ -66,19 +78,48 @@ export class ChatResumoComponent implements OnInit {
     }
   }
 
+  aoEscolherArquivo(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.arquivo = input.files?.[0] ?? null;
+  }
+
+  limparArquivo(): void {
+    this.arquivo = null;
+    const el = this.inputArquivo()?.nativeElement;
+    if (el) el.value = '';
+  }
+
+  rotuloOrigem = (origem: Parameters<ChamadosService['rotuloOrigem']>[0]) =>
+    this.chamados.rotuloOrigem(origem);
+
   async enviar(): Promise<void> {
     const texto = this.texto.trim();
-    if (!texto || this.enviando()) return;
+    const arquivo = this.arquivo;
+    if (!this.podeEnviar) return;
 
     const id = this.proximoId++;
     this.abortController = new AbortController();
     this.texto = '';
+    this.arquivo = null;
+    const el = this.inputArquivo()?.nativeElement;
+    if (el) el.value = '';
     this.enviando.set(true);
-    this.turnos.update((atual) => [...atual, { id, texto, status: 'loading' }]);
+    this.turnos.update((atual) => [
+      ...atual,
+      {
+        id,
+        texto: texto || '(somente anexo)',
+        anexoNome: arquivo?.name,
+        status: 'loading',
+      },
+    ]);
     this.rolarParaOFim();
 
     try {
-      const registro = await this.chamados.resumir(texto, this.abortController.signal);
+      const registro = await this.chamados.resumir(
+        { texto, arquivo },
+        this.abortController.signal,
+      );
       this.atualizar(id, { status: 'done', registro });
       await this.carregarHistorico();
     } catch (error) {

@@ -8,6 +8,19 @@ export interface FonteResumo {
   similaridade: number;
 }
 
+export type OrigemEvidencia =
+  | 'texto_chamado'
+  | 'anexo_txt'
+  | 'anexo_imagem'
+  | 'descricao_acessivel';
+
+export interface AnexoChamadoMeta {
+  nome: string;
+  mime: string;
+  tipo: 'TEXTO' | 'IMAGEM';
+  descricaoAcessivel: string | null;
+}
+
 export interface ResumoChamado {
   titulo: string;
   resumo: string;
@@ -24,6 +37,8 @@ export interface RegistroChamadoResumo {
   solicitanteId: string;
   solicitanteNome?: string;
   textoOriginal: string;
+  anexo: AnexoChamadoMeta | null;
+  origensEvidencia: OrigemEvidencia[];
   propostaIa: ResumoChamado;
   resultadoFinal: {
     titulo: string;
@@ -37,17 +52,37 @@ export interface RegistroChamadoResumo {
   atualizadoEm: string;
 }
 
+export type ResumirEntrada = {
+  texto: string;
+  arquivo?: File | null;
+};
+
 const BASE = 'http://localhost:3000/chamados'; // mover para environment.ts
+
+const ROTULO_ORIGEM: Record<OrigemEvidencia, string> = {
+  texto_chamado: 'Texto do chamado',
+  anexo_txt: 'Documento TXT',
+  anexo_imagem: 'Imagem anexa',
+  descricao_acessivel: 'Descrição acessível',
+};
 
 @Injectable({ providedIn: 'root' })
 export class ChamadosService {
   private readonly auth = inject(AuthService);
 
-  async resumir(texto: string, signal: AbortSignal): Promise<RegistroChamadoResumo> {
+  rotuloOrigem(origem: OrigemEvidencia): string {
+    return ROTULO_ORIGEM[origem] ?? origem;
+  }
+
+  async resumir(entrada: ResumirEntrada, signal: AbortSignal): Promise<RegistroChamadoResumo> {
+    const form = new FormData();
+    if (entrada.texto.trim()) form.append('texto', entrada.texto.trim());
+    if (entrada.arquivo) form.append('arquivo', entrada.arquivo, entrada.arquivo.name);
+
     return this.ler(
       await this.auth.requisicao(`${BASE}/resumir`, {
         method: 'POST',
-        body: JSON.stringify({ texto }),
+        body: form,
         signal,
       }),
     );

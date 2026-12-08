@@ -14,6 +14,8 @@ export interface GerarRespostaInput {
   formato?: "json" | Record<string, unknown>;
   /** Aborta a chamada ao modelo quando o cliente cancela a requisição. */
   signal?: AbortSignal;
+  /** Imagem em base64 (sem prefixo data:). Usada na visão multimodal. */
+  imagemBase64?: string;
 }
 
 export interface GerarRespostaOutput {

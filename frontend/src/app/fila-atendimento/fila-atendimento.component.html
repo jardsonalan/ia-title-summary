@@ -64,6 +64,30 @@
       <h3>Texto original</h3>
       <p class="texto original">{{ reg.textoOriginal }}</p>
 
+      <h3>Origem da evidência</h3>
+      @if ((reg.origensEvidencia ?? []).length === 0) {
+        <p class="estado">Texto do chamado</p>
+      } @else {
+        <ul class="lista-simples">
+          @for (origem of reg.origensEvidencia; track origem) {
+            <li>{{ chamados.rotuloOrigem(origem) }}</li>
+          }
+        </ul>
+      }
+
+      @if (reg.anexo; as anexo) {
+        <h3>Anexo (metadados)</h3>
+        <p class="estado">
+          {{ anexo.nome }} · {{ anexo.tipo }} · {{ anexo.mime }}
+        </p>
+        @if (anexo.descricaoAcessivel) {
+          <p class="texto">
+            Descrição acessível (gerada pelo modelo): {{ anexo.descricaoAcessivel }}
+          </p>
+        }
+        <p class="estado">O arquivo em si não é armazenado.</p>
+      }
+
       @if (modo() === 'corrigir') {
         <label class="campo">
           Título

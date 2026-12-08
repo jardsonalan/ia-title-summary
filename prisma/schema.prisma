@@ -47,6 +47,12 @@ enum EtapaFalha {
   RECUPERACAO
 }
 
+/// Tipo do anexo enviado com o chamado. O binário do arquivo NÃO é persistido.
+enum TipoAnexoChamado {
+  TEXTO
+  IMAGEM
+}
+
 model Usuario {
   id        String       @id @default(uuid()) @db.Uuid
   nome      String       @db.VarChar(120)
@@ -71,6 +77,15 @@ model Chamado {
   resumoFinal    String?  @db.VarChar(300)
   pontosFinais   String[] @default([])
   motivoRejeicao String?  @db.VarChar(500)
+
+  /// Metadados do anexo (nome/mime/tipo). O conteúdo do arquivo não é gravado.
+  anexoNome          String?           @db.VarChar(255)
+  anexoMime          String?           @db.VarChar(100)
+  anexoTipo          TipoAnexoChamado?
+  /// Alternativa textual obrigatória quando o anexo é imagem (acessibilidade).
+  descricaoAcessivel String?           @db.VarChar(500)
+  /// Origens usadas no resumo: texto_chamado, anexo_txt, anexo_imagem, descricao_acessivel.
+  origensEvidencia   String[]          @default([])
 
   criadoEm     DateTime @default(now()) @db.Timestamptz
   atualizadoEm DateTime @updatedAt @db.Timestamptz

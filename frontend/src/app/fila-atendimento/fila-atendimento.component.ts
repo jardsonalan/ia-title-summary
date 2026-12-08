@@ -17,7 +17,7 @@ type Filtro = StatusChamadoResumo | 'todos';
   styleUrl: './fila-atendimento.component.css',
 })
 export class FilaAtendimentoComponent implements OnInit {
-  private readonly chamados = inject(ChamadosService);
+  protected readonly chamados = inject(ChamadosService);
 
   readonly filtros: { valor: Filtro; rotulo: string }[] = [
     { valor: 'proposto', rotulo: 'Pendentes' },

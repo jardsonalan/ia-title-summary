@@ -69,7 +69,14 @@ export class AuthService {
 
   async requisicao(url: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
-    if (!headers.has('Content-Type') && init.body) headers.set('Content-Type', 'application/json');
+    // FormData precisa do boundary do browser; não force application/json.
+    if (
+      !headers.has('Content-Type') &&
+      init.body &&
+      !(init.body instanceof FormData)
+    ) {
+      headers.set('Content-Type', 'application/json');
+    }
     if (this.token()) headers.set('Authorization', `Bearer ${this.token()}`);
 
     const response = await fetch(url, { ...init, headers });

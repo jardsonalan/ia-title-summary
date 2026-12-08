@@ -4,8 +4,9 @@
       <div>
         <h1>Resumo de chamados</h1>
         <p>
-          Cole o texto. A IA propõe título e resumo. Um atendente confirma, corrige ou rejeita —
-          nada é aprovado automaticamente.
+          Cole o texto e, se precisar, anexe um TXT ou uma captura (PNG/JPEG/WebP). A IA propõe
+          título e resumo. Um atendente confirma, corrige ou rejeita — nada é aprovado
+          automaticamente.
         </p>
       </div>
     </header>
@@ -39,6 +40,9 @@
               </details>
             } @else {
               <p class="texto">{{ turno.texto }}</p>
+            }
+            @if (turno.anexoNome) {
+              <p class="modelo">Anexo: {{ turno.anexoNome }}</p>
             }
           </article>
 
@@ -103,6 +107,35 @@
                     </ol>
                   }
 
+                  <h3>Origem da evidência</h3>
+                  @if ((reg.origensEvidencia ?? []).length === 0) {
+                    <p class="estado">Texto do chamado</p>
+                  } @else {
+                    <ul class="fontes">
+                      @for (origem of reg.origensEvidencia; track origem) {
+                        <li>
+                          <span>{{ rotuloOrigem(origem) }}</span>
+                        </li>
+                      }
+                    </ul>
+                  }
+
+                  @if (reg.anexo; as anexo) {
+                    <h3>Anexo</h3>
+                    <ul class="fontes">
+                      <li>
+                        <span>{{ anexo.nome }} ({{ anexo.tipo }})</span>
+                        <small>{{ anexo.mime }}</small>
+                      </li>
+                    </ul>
+                    @if (anexo.descricaoAcessivel) {
+                      <p class="estado">
+                        Descrição acessível (gerada pelo modelo):
+                        {{ anexo.descricaoAcessivel }}
+                      </p>
+                    }
+                  }
+
                   <h3>Fontes consultadas</h3>
                   @if ((reg.propostaIa.fontes ?? []).length === 0) {
                     <p class="estado">
@@ -158,11 +191,40 @@
         [(ngModel)]="texto"
         maxlength="2000"
         rows="4"
-        required
         [disabled]="enviando()"
-        placeholder="Cole aqui o relato do chamado"
+        placeholder="Cole aqui o relato do chamado (opcional se houver anexo)"
         (keydown)="aoTeclar($event)"
       ></textarea>
+
+      <span class="rotulo-anexo">Anexo opcional (TXT, PNG, JPEG ou WebP · máx. 5 MB)</span>
+      <div class="anexo-linha">
+        <input
+          #arquivo
+          id="arquivo"
+          name="arquivo"
+          class="arquivo-oculto"
+          type="file"
+          [accept]="tiposAceitos"
+          [disabled]="enviando()"
+          (change)="aoEscolherArquivo($event)"
+        />
+        <label for="arquivo" class="primario botao-arquivo" [class.desabilitado]="enviando()">
+          Escolher arquivo
+        </label>
+        @if (arquivo) {
+          <button type="button" class="secundario" (click)="limparArquivo()" [disabled]="enviando()">
+            Remover
+          </button>
+        }
+      </div>
+      @if (arquivo) {
+        <p class="estado">
+          Selecionado: {{ arquivo.name }}
+          @if (arquivo.type.startsWith('image/')) {
+            · a descrição acessível será gerada pelo modelo
+          }
+        </p>
+      }
 
       <div class="barra">
         <p class="contador" [class.perto]="texto.length >= 1800">
@@ -173,11 +235,7 @@
           @if (enviando()) {
             <button type="button" class="secundario" (click)="cancelar()">Cancelar</button>
           }
-          <button
-            type="submit"
-            class="primario"
-            [disabled]="enviando() || texto.trim().length === 0"
-          >
+          <button type="submit" class="primario" [disabled]="!podeEnviar">
             Resumir chamado
           </button>
         </div>

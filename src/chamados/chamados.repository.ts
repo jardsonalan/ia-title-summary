@@ -8,7 +8,9 @@ import {
   StatusChamado,
 } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import type { OrigemEvidencia } from "./anexo-chamado";
 import type {
+  AnexoChamadoMeta,
   FonteResumo,
   PropostaIa,
   RegistroChamadoResumo,
@@ -80,6 +82,30 @@ export interface AplicarRevisaoInput {
   motivo?: string;
 }
 
+function lerAnexo(chamado: ChamadoCompleto): AnexoChamadoMeta | null {
+  if (!chamado.anexoTipo || !chamado.anexoNome || !chamado.anexoMime) {
+    return null;
+  }
+  return {
+    nome: chamado.anexoNome,
+    mime: chamado.anexoMime,
+    tipo: chamado.anexoTipo,
+    descricaoAcessivel: chamado.descricaoAcessivel,
+  };
+}
+
+function lerOrigens(valores: string[]): OrigemEvidencia[] {
+  const permitidas = new Set<OrigemEvidencia>([
+    "texto_chamado",
+    "anexo_txt",
+    "anexo_imagem",
+    "descricao_acessivel",
+  ]);
+  return valores.filter((v): v is OrigemEvidencia =>
+    permitidas.has(v as OrigemEvidencia),
+  );
+}
+
 function toRegistro(chamado: ChamadoCompleto): RegistroChamadoResumo {
   const proposta = chamado.propostas[0];
   const ultimaRevisao = chamado.revisoes[0];
@@ -89,6 +115,8 @@ function toRegistro(chamado: ChamadoCompleto): RegistroChamadoResumo {
     solicitanteId: chamado.solicitanteId,
     solicitanteNome: chamado.solicitante.nome,
     textoOriginal: chamado.textoOriginal,
+    anexo: lerAnexo(chamado),
+    origensEvidencia: lerOrigens(chamado.origensEvidencia),
     propostaIa: {
       titulo: proposta.titulo,
       resumo: proposta.resumo,
@@ -130,6 +158,8 @@ export class ChamadosRepository {
   async criarComProposta(input: {
     solicitanteId: string;
     textoOriginal: string;
+    anexo?: AnexoChamadoMeta | null;
+    origensEvidencia: OrigemEvidencia[];
     proposta: Omit<PropostaIa, "modelo">;
     execucao: DadosExecucao;
   }): Promise<RegistroChamadoResumo> {
@@ -140,6 +170,11 @@ export class ChamadosRepository {
         data: {
           solicitanteId: input.solicitanteId,
           textoOriginal: input.textoOriginal,
+          anexoNome: input.anexo?.nome,
+          anexoMime: input.anexo?.mime,
+          anexoTipo: input.anexo?.tipo,
+          descricaoAcessivel: input.anexo?.descricaoAcessivel,
+          origensEvidencia: input.origensEvidencia,
           propostas: {
             create: {
               execucaoId: execucao.id,

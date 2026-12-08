@@ -1,6 +1,6 @@
 # Sistema de Chamados com Resumo por IA local
 
-Projeto final da disciplina (Encontro 16), em dupla com [Jardson Alan](https://github.com/jardsonalan). A feature inicial é o **título e resumo de chamados**, agora dentro de uma aplicação completa: quem abre o chamado (solicitante) entra por um login, a IA propõe um título e um resumo, e um atendente confirma, corrige ou rejeita antes de qualquer coisa valer.
+Projeto final da disciplina, em dupla [Jardson Alan](https://github.com/jardsonalan) e [Ian Galvão](https://github.com/Barr0ca). A feature inicial é o **título e resumo de chamados**, agora dentro de uma aplicação completa: quem abre o chamado (solicitante) entra por um login, a IA propõe um título e um resumo, e um atendente confirma, corrige ou rejeita antes de qualquer coisa valer.
 
 Tudo roda localmente: o modelo é servido pelo Ollama, o backend é NestJS, os dados ficam no PostgreSQL e a interface é Angular. O navegador só fala com o backend.
 
@@ -51,6 +51,7 @@ Preencha no `.env`:
 | `JWT_SECRET` | **Obrigatória.** Segredo do login. Gere com `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `SEED_DEMO_PASSWORD` | Senha (mínimo de 8 caracteres) dos dois usuários de demonstração. Sem ela, esses usuários não são criados |
 | `OLLAMA_MODEL` | Modelo de geração (padrão `gemma3:4b`) |
+| `OLLAMA_VISION_MODEL` | Modelo de visão para anexos de imagem (padrão: o mesmo de `OLLAMA_MODEL`) |
 
 Depois:
 
@@ -113,7 +114,7 @@ Ollama, Node e `.env` na máquina: [README da raiz](../README.md).
 
 ## Como usar
 
-**Solicitante** (`/solicitante`): cola o texto do chamado e pede o resumo. Vê título, resumo, pontos importantes, se a IA pede revisão humana e as fontes consultadas. Pode cancelar enquanto o modelo trabalha (a inferência é interrompida de verdade). Acompanha o histórico dos próprios chamados.
+**Solicitante** (`/solicitante`): cola o texto do chamado e, se precisar, anexa um **TXT** ou uma **imagem** (PNG/JPEG/WebP). Em imagem, o modelo de visão gera a **descrição acessível**. A interface mostra a **origem da evidência**. Pode cancelar enquanto o modelo trabalha. Acompanha o histórico dos próprios chamados.
 
 **Atendente** (`/atendente`): vê a fila com filtros (pendentes, aprovados, rejeitados, todos), abre um chamado e **confirma**, **corrige** (título, resumo e pontos) ou **rejeita** (com motivo opcional). Nada passa de `proposto` para `aprovado` ou `rejeitado` sem essa ação.
 
@@ -126,7 +127,7 @@ Cada papel só abre a própria área, tanto no Angular quanto no backend (quem d
 | `POST /auth/login` | Público |
 | `GET /auth/me` | Qualquer usuário autenticado |
 | `POST /chamados/classificar` | Qualquer usuário autenticado |
-| `POST /chamados/resumir` | Somente solicitante |
+| `POST /chamados/resumir` | Somente solicitante (JSON ou `multipart` com anexo opcional) |
 | `GET /chamados` | Atendente vê todos; solicitante vê só os próprios |
 | `GET /chamados/:id` | Atendente ou dono do chamado |
 | `PATCH /chamados/:id/confirmar`, `corrigir`, `rejeitar` | Somente atendente |
@@ -141,13 +142,26 @@ Toda rota, exceto o login, exige `Authorization: Bearer <token>`.
 Resumo (com o `TOKEN_SOL` de um solicitante, obtido como no login acima):
 
 ```bash
+# só texto
 curl -s http://localhost:3000/chamados/resumir \
   -H "Authorization: Bearer $TOKEN_SOL" \
   -H 'Content-Type: application/json' \
   -d '{"texto":"Não consigo emitir a segunda via do boleto no portal do aluno."}'
+
+# texto + TXT
+curl -s http://localhost:3000/chamados/resumir \
+  -H "Authorization: Bearer $TOKEN_SOL" \
+  -F 'texto=Segue o log do portal' \
+  -F 'arquivo=@./fixtures/erro.txt;type=text/plain'
+
+# texto + imagem (a descrição acessível vem do modelo de visão)
+curl -s http://localhost:3000/chamados/resumir \
+  -H "Authorization: Bearer $TOKEN_SOL" \
+  -F 'texto=Erro no login' \
+  -F 'arquivo=@./fixtures/tela.png;type=image/png'
 ```
 
-A resposta é um **registro** do fluxo (status `201`). Exemplo ilustrativo:
+A resposta é um **registro** do fluxo. Exemplo ilustrativo:
 
 ```json
 {
@@ -155,6 +169,8 @@ A resposta é um **registro** do fluxo (status `201`). Exemplo ilustrativo:
   "solicitanteId": "uuid",
   "solicitanteNome": "Jardson Solicitante",
   "textoOriginal": "Não consigo emitir a segunda via do boleto no portal do aluno.",
+  "anexo": null,
+  "origensEvidencia": ["texto_chamado"],
   "propostaIa": {
     "titulo": "Segunda via do boleto indisponível",
     "resumo": "O solicitante não consegue emitir a segunda via do boleto no portal do aluno.",

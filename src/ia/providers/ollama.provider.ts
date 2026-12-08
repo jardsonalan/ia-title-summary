@@ -146,7 +146,11 @@ export class OllamaProvider implements ModeloProvider {
 
   async gerar(input: GerarRespostaInput): Promise<GerarRespostaOutput> {
     const baseUrl = this.config.getOrThrow<string>("OLLAMA_BASE_URL");
-    const model = this.config.getOrThrow<string>("OLLAMA_MODEL");
+    // Com imagem, prefere o modelo de visão; sem imagem, o de geração.
+    const model = input.imagemBase64
+      ? (this.config.get<string>("OLLAMA_VISION_MODEL") ??
+        this.config.getOrThrow<string>("OLLAMA_MODEL"))
+      : this.config.getOrThrow<string>("OLLAMA_MODEL");
     const timeout = Number(
       this.config.get<string>("OLLAMA_TIMEOUT_MS") ?? "30000",
     );
@@ -160,6 +164,9 @@ export class OllamaProvider implements ModeloProvider {
             {
               role: "user",
               content: input.mensagem,
+              ...(input.imagemBase64
+                ? { images: [input.imagemBase64] }
+                : {}),
             },
           ],
           stream: false,

@@ -7,9 +7,13 @@ import {
   Patch,
   Post,
   Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
+import { memoryStorage } from "multer";
 import { UsuarioAtual } from "../usuarios/usuario-atual.decorator";
 import { UsuarioAtualGuard } from "../usuarios/usuario-atual.guard";
 import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
@@ -21,6 +25,7 @@ import { ResumirChamadoDto } from "./dto/resumir-chamado.dto";
 import { PapeisGuard } from "../auth/papeis.guard";
 import { Papeis } from "../auth/papeis.decorator";
 import { PapelUsuario } from "../generated/prisma/enums";
+import { ANEXO_LIMITE_BYTES } from "./anexo-chamado";
 
 @UseGuards(UsuarioAtualGuard, PapeisGuard)
 @Controller("chamados")
@@ -34,9 +39,19 @@ export class ChamadosController {
 
   @Papeis(PapelUsuario.SOLICITANTE)
   @Post("resumir")
+  @UseInterceptors(
+    FileInterceptor("arquivo", {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: ANEXO_LIMITE_BYTES,
+        files: 1,
+      },
+    }),
+  )
   resumir(
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Body() dto: ResumirChamadoDto,
+    @UploadedFile() arquivo: Express.Multer.File | undefined,
     @Res({ passthrough: true }) response: Response,
   ) {
     // Se a conexão fecha antes de a resposta terminar (o usuário clicou em
@@ -46,7 +61,11 @@ export class ChamadosController {
       if (!response.writableFinished) cancelamento.abort();
     });
 
-    return this.chamados.resumir(usuario, dto.texto, cancelamento.signal);
+    return this.chamados.resumir(
+      usuario,
+      { texto: dto.texto, arquivo },
+      cancelamento.signal,
+    );
   }
 
   @Get()

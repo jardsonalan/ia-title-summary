@@ -25,7 +25,12 @@ import { OperacaoCanceladaException } from "../ia/operacao-cancelada.exception";
 import { BuscaService } from "../rag/busca.service";
 import type { TrechoRecuperado } from "../rag/tipos";
 import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
+import {
+  processarAnexoChamado,
+  type AnexoProcessado,
+} from "./anexo-chamado";
 import type {
+  AnexoChamadoMeta,
   FonteResumo,
   RegistroChamadoResumo,
 } from "./chamado-resumo.types";
@@ -36,6 +41,11 @@ import { CorrigirResumoDto } from "./dto/corrigir-resumo.dto";
 import { interpretarResumo, validarCamposResumo } from "./resumo.chamado";
 import { buildResumoPrompt, RESUMO_PROMPT_VERSAO } from "./resumo.prompt";
 import { assertPodeRevisar } from "./revisao.policy";
+
+export type ResumirChamadoInput = {
+  texto?: string;
+  arquivo?: Express.Multer.File;
+};
 
 export interface ClassificacaoResultado {
   texto: string;
@@ -56,6 +66,15 @@ function resultadoDoErro(erro: unknown): ResultadoExecucao {
 
 function nomeDoErro(erro: unknown): string {
   return erro instanceof Error ? erro.constructor.name : "desconhecido";
+}
+
+function metadadosAnexo(anexo: AnexoProcessado): AnexoChamadoMeta {
+  return {
+    nome: anexo.nome,
+    mime: anexo.mime,
+    tipo: anexo.tipo,
+    descricaoAcessivel: anexo.descricaoAcessivel ?? null,
+  };
 }
 
 @Injectable()
@@ -84,47 +103,81 @@ export class ChamadosService {
 
   async resumir(
     usuario: UsuarioAutenticado,
-    textoOriginal: string,
+    entrada: ResumirChamadoInput | string,
     signal?: AbortSignal,
   ): Promise<RegistroChamadoResumo> {
-    const texto = textoOriginal.trim();
+    // Compatível com testes antigos que passam só a string do texto.
+    const bruto =
+      typeof entrada === "string"
+        ? { texto: entrada }
+        : { texto: entrada.texto, arquivo: entrada.arquivo };
 
-    if (!texto) {
-      throw new BadRequestException("O texto do chamado é obrigatório");
+    let processado: ReturnType<typeof processarAnexoChamado>;
+    try {
+      processado = processarAnexoChamado({
+        texto: bruto.texto ?? "",
+        arquivo: bruto.arquivo,
+      });
+    } catch (erro) {
+      await this.repository.registrarExecucao({
+        operacao: OperacaoIa.RESUMIR,
+        promptVersao: RESUMO_PROMPT_VERSAO,
+        resultado: ResultadoExecucao.ERRO,
+        etapaFalha: EtapaFalha.ENTRADA,
+        categoriaErro: nomeDoErro(erro),
+      });
+      throw erro;
     }
+
+    const { textoChamado: texto, anexo, origens } = processado;
 
     const base = {
       operacao: OperacaoIa.RESUMIR,
       promptVersao: RESUMO_PROMPT_VERSAO,
     };
 
-    // Recuperação (RAG) antes da inferência, para que `duracaoMs` continue
-    // medindo só o modelo de geração.
+    // Consulta de RAG: usa texto + trecho do TXT (se houver). Imagem não entra no embedding.
+    const consultaRag = [texto, anexo?.textoExtraido]
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 2000);
+
     const inicioRecuperacao = Date.now();
-    const trechos = await this.recuperarContexto(texto, base, signal);
+    const trechos = await this.recuperarContexto(consultaRag, base, signal);
     const recuperacaoMs = Date.now() - inicioRecuperacao;
 
     const inicio = Date.now();
 
+    const comImagem = anexo?.tipo === "IMAGEM";
+    const formatoResumo: Record<string, unknown> = {
+      type: "object",
+      properties: {
+        titulo: { type: "string" },
+        resumo: { type: "string" },
+        pontosImportantes: {
+          type: "array",
+          items: { type: "string" },
+        },
+        revisaoHumana: { type: "boolean" },
+        ...(comImagem ? { descricaoAcessivel: { type: "string" } } : {}),
+      },
+      required: [
+        "titulo",
+        "resumo",
+        "pontosImportantes",
+        "revisaoHumana",
+        ...(comImagem ? (["descricaoAcessivel"] as const) : []),
+      ],
+      additionalProperties: false,
+    };
+
     let resultado;
     try {
       resultado = await this.modelo.gerar({
-        mensagem: buildResumoPrompt(texto, trechos),
+        mensagem: buildResumoPrompt(texto, trechos, anexo),
         signal,
-        formato: {
-          type: "object",
-          properties: {
-            titulo: { type: "string" },
-            resumo: { type: "string" },
-            pontosImportantes: {
-              type: "array",
-              items: { type: "string" },
-            },
-            revisaoHumana: { type: "boolean" },
-          },
-          required: ["titulo", "resumo", "pontosImportantes", "revisaoHumana"],
-          additionalProperties: false,
-        },
+        imagemBase64: anexo?.imagemBase64,
+        formato: formatoResumo,
       });
     } catch (erro) {
       await this.repository.registrarExecucao({
@@ -158,7 +211,9 @@ export class ChamadosService {
       throw new OperacaoCanceladaException();
     }
 
-    const interpretado = interpretarResumo(resultado.resposta);
+    const interpretado = interpretarResumo(resultado.resposta, {
+      exigirDescricaoAcessivel: comImagem,
+    });
 
     if (!interpretado) {
       await this.repository.registrarExecucao({
@@ -172,11 +227,28 @@ export class ChamadosService {
       );
     }
 
+    // Imagem e comparação texto/anexo pedem revisão humana (visão é menos estável).
+    const exigeRevisao =
+      texto.length < 40 ||
+      comImagem ||
+      Boolean(anexo && bruto.texto?.trim()) ||
+      interpretado.revisaoHumana;
+
+    // Alternativa textual gerada pela visão: fica nos metadados, não o arquivo.
+    if (anexo && comImagem && interpretado.descricaoAcessivel) {
+      anexo.descricaoAcessivel = interpretado.descricaoAcessivel;
+      if (!origens.includes("descricao_acessivel")) {
+        origens.push("descricao_acessivel");
+      }
+    }
+
+    const anexoMeta = anexo ? metadadosAnexo(anexo) : null;
+
     const proposta = {
       titulo: interpretado.titulo,
       resumo: interpretado.resumo,
       pontosImportantes: interpretado.pontosImportantes,
-      revisaoHumana: texto.length < 40 ? true : interpretado.revisaoHumana,
+      revisaoHumana: exigeRevisao,
       // Só metadados da fonte: o texto do trecho não é copiado para o chamado.
       fontes: trechos.map(
         ({ trechoId, documento, titulo, similaridade }): FonteResumo => ({
@@ -192,6 +264,8 @@ export class ChamadosService {
       const registro = await this.repository.criarComProposta({
         solicitanteId: usuario.id,
         textoOriginal: texto,
+        anexo: anexoMeta,
+        origensEvidencia: origens,
         proposta,
         execucao: { ...metricas, resultado: ResultadoExecucao.VALIDO },
       });
@@ -208,6 +282,8 @@ export class ChamadosService {
           revisaoHumana: proposta.revisaoHumana,
           fontes: proposta.fontes.length,
           recuperacaoMs,
+          anexoTipo: anexoMeta?.tipo ?? null,
+          origensEvidencia: origens,
         }),
       );
 

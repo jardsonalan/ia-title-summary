@@ -40,6 +40,11 @@ h3 {
   color: #526170;
   font-size: 0.9rem;
 }
+
+.lista-simples {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+}
 .texto {
   margin: 0.25rem 0;
   line-height: 1.45;

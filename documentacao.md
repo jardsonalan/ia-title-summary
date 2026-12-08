@@ -824,3 +824,103 @@ curl -s -X POST localhost:3000/auth/login \
 3. Dataset de avaliação do resumo (negação, texto curto, injection, dado sensível, fora de domínio), com e sem RAG, resultados salvos.
 4. Mascaramento determinístico de dados sensíveis antes de gravar e de enviar ao modelo.
 5. Análise de segurança e privacidade consolidada, e diagrama atualizado.
+
+---
+
+## Multimodalidade no resumo (TXT e imagem)
+
+Esta etapa incorpora a trilha de **interação multimodal** do Encontro 16 no fluxo principal de título/resumo: o solicitante pode anexar um documento TXT ou uma captura (PNG/JPEG/WebP) quando o texto sozinho não basta. O anexo entra no mesmo `POST /chamados/resumir`, com validação, origem da evidência, alternativa acessível e revisão humana.
+
+### Objetivo (alinhado ao professor)
+
+| Pedido do Encontro 16 | Como aparece aqui |
+| --- | --- |
+| Uso justificado de imagem ou TXT | Anexo opcional no resumo, só quando o solicitante envia |
+| Extração de texto | TXT lido no backend e delimitado em `<anexo>` |
+| Modelo de visão | Imagem enviada em base64 ao Ollama (`images`) |
+| Comparação texto × anexo | Prompt pede comparação; divergência → `revisaoHumana: true` |
+| Origem da evidência | Campo `origensEvidencia` no registro |
+| Alternativa acessível | `descricaoAcessivel` gerada pelo modelo de visão |
+| Não persistir arquivo sem necessidade | Só metadados (nome, mime, tipo); bytes não vão ao banco |
+
+### Fluxo
+
+```text
+Solicitante (Angular)
+  → multipart: texto?, arquivo?
+  → POST /chamados/resumir
+  → processarAnexoChamado (limites e mime)
+  → RAG (texto + TXT; imagem não entra no embedding)
+  → buildResumoPrompt (resumo-v3) + imagemBase64 se houver
+  → Ollama (OLLAMA_VISION_MODEL ou OLLAMA_MODEL)
+  → interpretarResumo (com imagem, exige descricaoAcessivel no JSON)
+  → grava chamado + proposta + descrição gerada (sem o arquivo)
+```
+
+### Limites e falhas de entrada
+
+| Situação | Resposta |
+| --- | --- |
+| Sem texto e sem arquivo | `400` |
+| Arquivo > 5 MB | `413` |
+| TXT > 8 000 caracteres | `400` |
+| Mime diferente de TXT/PNG/JPEG/WebP | `415` |
+| Imagem sem `descricaoAcessivel` na saída do modelo | `502` (fora do contrato) |
+| TXT vazio | `400` |
+
+Falhas de entrada geram linha em `execucoes_ia` com etapa `ENTRADA` (sem criar chamado).
+
+### O que é gravado
+
+| Dado | Persistido? |
+| --- | --- |
+| Texto do chamado | Sim (`textoOriginal`) |
+| Nome, mime e tipo do anexo | Sim |
+| Descrição acessível | Sim (só metadado textual) |
+| Conteúdo do TXT / bytes da imagem | **Não** |
+| `origensEvidencia` | Sim (`texto_chamado`, `anexo_txt`, `anexo_imagem`, `descricao_acessivel`) |
+
+### Revisão humana
+
+`revisaoHumana` fica `true` quando:
+
+- o texto tem menos de 40 caracteres;
+- há anexo de imagem;
+- há texto **e** anexo (comparação);
+- ou o modelo já pediu revisão.
+
+### Arquivos principais
+
+| Arquivo | Função |
+| --- | --- |
+| `src/chamados/anexo-chamado.ts` | Validação e normalização do anexo |
+| `src/chamados/resumo.prompt.ts` | Prompt `resumo-v3` com bloco `<anexo>` |
+| `src/chamados/chamados.controller.ts` | `FileInterceptor` no `resumir` |
+| `src/ia/providers/ollama.provider.ts` | `images: [base64]` + `OLLAMA_VISION_MODEL` |
+| `prisma/migrations/20261208190000_chamado_anexo_multimodal/` | Colunas de metadados do anexo |
+| `frontend/.../chat-resumo.*` | Upload, origens e descrição gerada pelo modelo |
+| `frontend/.../fila-atendimento.*` | Atendente vê origens e metadados do anexo |
+
+### Como testar
+
+1. Login como solicitante em `http://localhost:4200`.
+2. Envie só texto (como antes).
+3. Anexe um `.txt` com log/erro e confira `origensEvidencia` e o resumo.
+4. Anexe uma PNG (sem descrever a imagem); o modelo deve devolver `descricaoAcessivel` e pedir revisão humana.
+5. No papel atendente, abra o chamado e confira origens + metadados (sem download do arquivo).
+
+```bash
+# após login, TOKEN_SOL no ambiente
+echo 'Portal retornou HTTP 503' > /tmp/erro.txt
+curl -s http://localhost:3000/chamados/resumir \
+  -H "Authorization: Bearer $TOKEN_SOL" \
+  -F 'texto=Segue o log' \
+  -F 'arquivo=@/tmp/erro.txt;type=text/plain'
+```
+
+### Limitações
+
+- A visão depende do modelo (`gemma3:4b` por padrão). Se a imagem falhar no Ollama, a API responde timeout/indisponível/502 como nas outras inferências.
+- O conteúdo do anexo não fica auditável depois (só metadados): foi uma escolha explícita do Encontro 16.
+- PDF e outros formatos ficam de fora de propósito.
+- `/ia/analisar-arquivo` continua existindo como utilitário; o fluxo do produto é `/chamados/resumir`.

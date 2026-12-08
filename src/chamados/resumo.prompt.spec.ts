@@ -49,6 +49,42 @@ describe("buildResumoPrompt", () => {
     );
   });
 
+  it("inclui o anexo TXT como dado e pede comparação com o texto", () => {
+    const prompt = buildResumoPrompt(
+      "Segue o log do erro.",
+      [],
+      {
+        tipo: "TEXTO",
+        nome: "log.txt",
+        mime: "text/plain",
+        textoExtraido: "HTTP 503 no portal",
+        origens: ["texto_chamado", "anexo_txt"],
+      },
+    );
+
+    expect(prompt).toContain('<anexo tipo="txt"');
+    expect(prompt).toContain("HTTP 503 no portal");
+    expect(prompt).toContain("Compare texto e anexo");
+  });
+
+  it("pede que a visão preencha descricaoAcessivel e compare com o texto", () => {
+    const prompt = buildResumoPrompt(
+      "Erro no login",
+      [],
+      {
+        tipo: "IMAGEM",
+        nome: "tela.png",
+        mime: "image/png",
+        imagemBase64: "abc",
+        origens: ["texto_chamado", "anexo_imagem"],
+      },
+    );
+
+    expect(prompt).toContain('<anexo tipo="imagem"');
+    expect(prompt).toContain("descricaoAcessivel");
+    expect(prompt).toContain("alternativa textual");
+  });
+
   it("remove delimitadores falsos dentro do contexto", () => {
     const contar = (texto: string, padrao: RegExp) =>
       texto.match(padrao)?.length ?? 0;
