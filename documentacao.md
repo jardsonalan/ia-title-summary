@@ -2,9 +2,13 @@
 
 Registro das implementações feitas no projeto.
 
+> **Como ler:** as seções estão em ordem cronológica. Quando uma etapa posterior substituiu uma regra de uma anterior, a seção antiga recebe um aviso **Substituído**. O estado atual da autenticação está em [Login e sessões separadas por papel](#login-e-sessões-separadas-por-papel).
+
 ## Revisão humana do resumo
 
 Esta etapa transforma a feature de título/resumo em um **fluxo com confirmação humana**. A IA só propõe; o atendente confirma, corrige ou rejeita no backend. Persistência em PostgreSQL fica para uma etapa posterior: os registros ficam **em memória** enquanto o processo do backend estiver ativo.
+
+> **Substituído:** o armazenamento em memória foi trocado por PostgreSQL (seção seguinte) e o papel via header `X-Papel` foi trocado por login com JWT (seção *Login e sessões separadas por papel*). Os exemplos com `X-Papel` abaixo não funcionam mais; ficam como registro do que foi feito nesta etapa.
 
 ### Objetivo
 
@@ -257,6 +261,8 @@ Decisões de modelagem:
 
 ### Usuários e autorização
 
+> **Substituído pela etapa de login:** o header `X-Usuario-Id` e o endpoint `GET /usuarios/demo` foram removidos. O usuário agora é identificado por um JWT (veja *Login e sessões separadas por papel*). A tabela de permissões abaixo continua valendo, com uma mudança: `POST /chamados/resumir` passou a ser exclusivo do solicitante.
+
 O papel deixa de vir de um header livre. O backend consulta o banco.
 
 1. O cliente envia `X-Usuario-Id: <uuid>`.
@@ -351,6 +357,8 @@ docker compose exec postgres psql -U topicos -d topicos -c \
 
 ### Mudanças na API e na interface
 
+> **Substituído:** o seletor "Atuar como", o `X-Usuario-Id` e o `GET /usuarios/demo` desta etapa foram trocados pelo login. A tabela comparativa da etapa de login está na seção correspondente.
+
 | Antes | Agora |
 | --- | --- |
 | Header `X-Papel: atendente` | Header `X-Usuario-Id: <uuid>` |
@@ -429,7 +437,8 @@ POST /chamados/resumir
 | `GET /rag/ingestao/status` | Qualquer usuário identificado | Documentos, trechos e fontes carregados |
 
 ```bash
-H='X-Usuario-Id: 00000000-0000-4000-8000-000000000002'
+# TOKEN_ATE: token do atendente (veja "Como obter o token" na seção de login)
+H="Authorization: Bearer $TOKEN_ATE"
 curl -s -X POST localhost:3000/rag/ingestao   -H "$H"
 curl -s -X POST localhost:3000/rag/vetorizacao -H "$H"
 ```
@@ -546,26 +555,26 @@ Em **Tratamento de falhas**:
 # aplicar migration e ler variáveis novas
 docker compose up -d backend
 
-# popular a base (atendente)
-H='X-Usuario-Id: 00000000-0000-4000-8000-000000000002'
+# popular a base (atendente). TOKEN_ATE e TOKEN_SOL: veja "Como obter o token" na seção de login
+H="Authorization: Bearer $TOKEN_ATE"
 curl -s -X POST localhost:3000/rag/ingestao    -H "$H"
 curl -s -X POST localhost:3000/rag/vetorizacao -H "$H"
 
 # resumo com fonte relacionada (deve voltar acesso.md em "fontes")
 curl -s -X POST localhost:3000/chamados/resumir \
-  -H 'X-Usuario-Id: 00000000-0000-4000-8000-000000000001' \
+  -H "Authorization: Bearer $TOKEN_SOL" \
   -H 'Content-Type: application/json' \
   -d '{"texto":"Esqueci minha senha do portal e o e-mail de recuperação não chega, não consigo entrar."}'
 
 # fora do domínio (deve voltar "fontes": [])
 curl -s -X POST localhost:3000/chamados/resumir \
-  -H 'X-Usuario-Id: 00000000-0000-4000-8000-000000000001' \
+  -H "Authorization: Bearer $TOKEN_SOL" \
   -H 'Content-Type: application/json' \
   -d '{"texto":"A lâmpada do corredor do bloco B queimou e está escuro à noite."}'
 
 # cancelamento: aborta em 3 s e conferir a linha CANCELADO
 curl -s --max-time 3 -X POST localhost:3000/chamados/resumir \
-  -H 'X-Usuario-Id: 00000000-0000-4000-8000-000000000001' \
+  -H "Authorization: Bearer $TOKEN_SOL" \
   -H 'Content-Type: application/json' \
   -d '{"texto":"Esqueci minha senha do portal e o e-mail de recuperação não chega."}'
 docker compose exec postgres psql -U topicos -d topicos -c \
@@ -579,7 +588,7 @@ Resultado observado: a senha retornou `acesso.md` com similaridade 0,81; a lâmp
 - **Limiar com margem estreita:** o vão entre "relacionado" (≥ 0,71) e "não relacionado" (≤ 0,66) veio de 8 consultas sobre uma base de 5 trechos. Deve ser reconfirmado quando a base crescer.
 - **Injection e retrieval:** uma tentativa de injection ("ignore as instruções anteriores…") recupera `guia-escrita.md` (0,74). Não há risco direto, porque o contexto é só dado, mas o limiar não bloqueia esse caso.
 - **Embeddings antigos:** quem tinha a base vetorizada antes do prefixo precisa rodar `POST /rag/vetorizacao` novamente.
-- **Identidade fraca:** `X-Usuario-Id` não é autenticação real, e `GET /usuarios/demo` expõe os IDs. Aceitável só para demonstração.
+- **Identidade fraca (resolvida):** `X-Usuario-Id` e `GET /usuarios/demo` foram substituídos por login com JWT; veja *Login e sessões separadas por papel*.
 - **Texto sem mascaramento:** `textoOriginal` é gravado como veio, inclusive se contiver dado sensível.
 - **Classificação sem métricas:** `classificar` ainda não grava em `execucoes_ia`.
 - **Sem watch no backend:** após mudar código Nest, `docker compose restart backend`.
@@ -589,3 +598,229 @@ Resultado observado: a senha retornou `acesso.md` com similaridade 0,81; a lâmp
 1. Dataset de avaliação do resumo (negação, texto curto, injection, dado sensível, fora de domínio), com e sem RAG, resultados salvos.
 2. Mascaramento determinístico de dados sensíveis antes de gravar e de enviar ao modelo.
 3. Documentação final: diagrama, API, análise de segurança e privacidade, limitações e README.
+
+
+---
+
+## Login e sessões separadas por papel
+
+Esta etapa troca a identificação por header por **login com e-mail e senha** e separa a aplicação em duas áreas: o **solicitante** abre chamados e acompanha os próprios; o **atendente** revisa a fila. A separação vale no Angular (rotas) e, principalmente, no backend (guards).
+
+### Por que mudou
+
+| Problema da etapa anterior | Solução |
+| --- | --- |
+| `X-Usuario-Id` é informado pelo cliente: quem soubesse o UUID do atendente agia como ele | JWT assinado pelo servidor; o cliente não escolhe quem é |
+| `GET /usuarios/demo` listava IDs e nomes sem autenticação | Endpoint removido |
+| `/ia/*` e `/conversas/*` não tinham guard: qualquer pessoa chamava o modelo | Os dois controllers exigem usuário autenticado |
+| Um único usuário podia resumir e revisar o próprio chamado | `resumir` é só do solicitante; revisar é só do atendente |
+| Interface única com seletor "Atuar como" | Login, e uma área para cada papel |
+
+### Fluxo
+
+```text
+Login
+  → POST /auth/login { email, senha }
+  → AuthService busca o usuário, confere a senha (scrypt)
+  → devolve { accessToken (JWT), usuario: { id, nome, papel } }
+  → Angular guarda o token em sessionStorage e vai para a área do papel
+
+Cada requisição
+  → Authorization: Bearer <jwt>
+  → UsuarioAtualGuard valida o token e relê nome e papel NO BANCO
+  → PapeisGuard compara o papel com @Papeis(...) da rota
+  → o service ainda aplica a regra de negócio (dono do chamado, status aberto)
+
+Recarregar a página
+  → GET /auth/me com o token guardado
+  → token válido: restaura a sessão; inválido: volta ao /login
+```
+
+### Backend
+
+| Arquivo | Função |
+| --- | --- |
+| `src/auth/auth.module.ts` | Módulo **global**: registra o `JwtModule` (segredo e validade vêm do `.env`) e exporta `JwtModule`, `PrismaModule` e `PapeisGuard`, para qualquer controller usar os guards |
+| `src/auth/auth.controller.ts` | `POST /auth/login` (público) e `GET /auth/me` (autenticado) |
+| `src/auth/auth.service.ts` | Valida as credenciais e assina o token |
+| `src/auth/senha.ts` | Hash e verificação de senha com `scrypt` do Node (sem dependência nativa) |
+| `src/auth/dto/login.dto.ts` | `email` (formato e-mail, até 160) e `senha` (1 a 200 caracteres) |
+| `src/auth/papeis.decorator.ts` | `@Papeis(...)`: papéis aceitos pela rota |
+| `src/auth/papeis.guard.ts` | Responde `403` quando o papel do usuário não está na lista |
+| `src/usuarios/usuario-atual.guard.ts` | **Alterado:** lê `Authorization: Bearer`, valida o JWT e carrega o usuário do banco |
+| `src/usuarios/usuarios-demo.seed.ts` | **Alterado:** passa a gravar `senhaHash` nos usuários de demonstração |
+| `src/usuarios/usuarios.controller.ts` | **Removido** (`GET /usuarios/demo`) |
+| `prisma/migrations/20261206205434_usuario_senha/` | Adiciona `usuarios.senhaHash` (`VARCHAR(200)`, opcional) |
+| `src/main.ts` | CORS passa a aceitar o header `Authorization` (no lugar de `X-Usuario-Id`) |
+
+#### Senha e token
+
+- A senha é guardada como `scrypt$<salt>$<hash>` (salt aleatório de 16 bytes). A senha em texto nunca é gravada nem registrada em log.
+- A mensagem de falha é a mesma para e-mail inexistente, senha errada e usuário sem senha: **"E-mail ou senha inválidos"**. Quando o e-mail não existe, o backend compara contra um hash descartável, para a resposta demorar o mesmo tempo e não revelar quais e-mails existem.
+- O e-mail é comparado em minúsculas e sem espaços nas pontas.
+- O JWT carrega **só o `id`** (`sub`). O papel não vai no token: o guard o lê do banco a cada requisição. Trocar o papel de alguém vale na próxima chamada, e um usuário apagado perde o acesso na hora.
+- Validade: `JWT_EXPIRES_IN_SECONDS` (padrão `28800`, 8 horas).
+
+#### Quem pode o quê
+
+| Rota | Quem pode |
+| --- | --- |
+| `POST /auth/login` | Público |
+| `GET /auth/me` | Qualquer usuário autenticado |
+| `POST /chamados/classificar` | Qualquer usuário autenticado |
+| `POST /chamados/resumir` | Somente `SOLICITANTE` (atendente recebe `403`) |
+| `GET /chamados` | Atendente vê todos; solicitante vê só os próprios |
+| `GET /chamados/:id` | Atendente ou dono do chamado (outro usuário recebe `404`) |
+| `PATCH /chamados/:id/confirmar`, `corrigir`, `rejeitar` | Somente `ATENDENTE` |
+| `POST /rag/ingestao`, `POST /rag/vetorizacao` | Somente `ATENDENTE` |
+| `GET /rag/ingestao/status` | Qualquer usuário autenticado |
+| `/ia/*` e `/conversas/*` | Qualquer usuário autenticado (antes eram abertos) |
+
+A revisão tem **duas camadas**: o `@Papeis(ATENDENTE)` na rota e o `assertPodeRevisar` dentro do `ChamadosService`.
+
+#### Variáveis de ambiente
+
+| Variável | Padrão | Função |
+| --- | --- | --- |
+| `JWT_SECRET` | — (obrigatória) | Segredo de assinatura. O Compose se recusa a subir sem ela. Gere com `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `JWT_EXPIRES_IN_SECONDS` | `28800` | Validade do token |
+| `SEED_DEMO_USERS` | `true` no Compose | Cria os usuários de demonstração ao subir |
+| `SEED_DEMO_PASSWORD` | vazia | Senha dos usuários de demonstração (mínimo de 8 caracteres). Sem ela, o seed **não cria** os usuários e registra um aviso |
+
+Usuários de demonstração (mesma senha, a de `SEED_DEMO_PASSWORD`):
+
+| Nome | E-mail | Papel |
+| --- | --- | --- |
+| Jardson Solicitante | `solicitante@exemplo.test` | `SOLICITANTE` |
+| Ian Atendente | `atendente@exemplo.test` | `ATENDENTE` |
+
+### Frontend (`frontend/src/app/`)
+
+| Arquivo | Função |
+| --- | --- |
+| `app.routes.ts` | Rotas e guards (tabela abaixo) |
+| `app.config.ts` | `provideRouter` e `provideAppInitializer`, que restaura a sessão antes de o roteador decidir a tela |
+| `app.ts` e `app.html` | O componente raiz agora só tem o `<router-outlet>` |
+| `auth/auth.service.ts` | Sessão (sinais `usuario`, `autenticado`, `papel`), `login`, `sair`, `restaurar` e `requisicao()` (fetch com o token) |
+| `auth/auth.guards.ts` | `autenticadoGuard`, `visitanteGuard`, `papelGuard(papel)` e `inicioGuard` |
+| `auth/login/login.component.*` | Tela de login |
+| `shell/shell.component.ts` | Barra com nome, papel e **Sair**, mais o `<router-outlet>` das áreas |
+| `chamados/chat-resumo/chat-resumo.component.*` | Área do **solicitante**: abre chamados e acompanha os próprios (sem botões de revisão) |
+| `fila-atendimento/fila-atendimento.component.*` | Área do **atendente**: fila de revisão |
+| `chamados/chamados.service.ts` | Passa a usar `auth.requisicao()`; o antigo seletor de usuário saiu |
+| `styles.css` | `max-width` do `main` ampliado para `64rem` (a fila usa duas colunas) |
+
+| Rota | Quem acessa | O que mostra |
+| --- | --- | --- |
+| `/login` | Visitante (quem já está logado é redirecionado) | Formulário de e-mail e senha |
+| `/solicitante` | `SOLICITANTE` | Resumo de chamados e histórico próprio |
+| `/atendente` | `ATENDENTE` | Fila de revisão |
+| `/` | Autenticado | Redireciona para a área do papel |
+| qualquer outra | — | Redireciona para `/` |
+
+Comportamentos:
+
+- Quem tenta abrir a área do outro papel é levado para a própria.
+- Resposta `401` em qualquer chamada encerra a sessão e volta ao login, com a mensagem "Sessão expirada".
+- A senha é apagada do formulário após cada tentativa.
+- A fila do atendente filtra por **Pendentes**, **Aprovados**, **Rejeitados** e **Todos**; mostra texto original, proposta da IA, fontes consultadas e quem abriu o chamado (`solicitanteNome`); oferece **Confirmar**, **Corrigir** (título, resumo e pontos) e **Rejeitar** (motivo opcional). Se a ação falha, por exemplo com `409` porque outra pessoa revisou antes, a fila é recarregada.
+- Os botões escondidos são conveniência da interface. Quem decide é o backend.
+
+### Mudanças na API e na interface
+
+| Antes | Agora |
+| --- | --- |
+| Header `X-Usuario-Id: <uuid>` | Header `Authorization: Bearer <jwt>` |
+| CORS aceitava `X-Usuario-Id` | CORS aceita `Authorization` |
+| `GET /usuarios/demo` | Removido |
+| Sem endpoints de autenticação | `POST /auth/login` e `GET /auth/me` |
+| Seletor "Atuar como" e `localStorage` (`usuarioId`) | Login e `sessionStorage` (`accessToken`) |
+| Interface única | Duas áreas por papel, com rotas protegidas |
+| Atendente podia resumir | `resumir` só para solicitante |
+| `/ia/*` e `/conversas/*` abertos | Exigem login |
+
+### Tratamento de falhas (acréscimos)
+
+| Situação | Resposta |
+| --- | --- |
+| Corpo do login inválido (e-mail fora do formato, senha vazia) | `400` |
+| E-mail ou senha incorretos | `401` ("E-mail ou senha inválidos") |
+| Sem header, token malformado, expirado ou de usuário removido | `401` |
+| Usuário autenticado sem o papel exigido pela rota | `403` ("Seu perfil não tem acesso a este recurso") |
+
+### Como testar
+
+#### Pela interface
+
+1. Garanta `JWT_SECRET` e `SEED_DEMO_PASSWORD` no `.env` e suba com `docker compose up -d --build`.
+2. Abra `http://localhost:4200`: sem sessão, vai para `/login`.
+3. Entre como `solicitante@exemplo.test`: abre `/solicitante`. Digitar `/atendente` na barra volta para `/solicitante`.
+4. Em **outra aba** (o `sessionStorage` é por aba), entre como `atendente@exemplo.test`: abre `/atendente`.
+5. No solicitante, resuma um chamado; no atendente, clique em **Atualizar**, abra o chamado e confirme, corrija ou rejeite.
+6. **Sair** volta ao login. Recarregar a página mantém a sessão enquanto o token valer.
+
+#### Como obter o token
+
+```bash
+# a senha é a de SEED_DEMO_PASSWORD
+login() {
+  curl -s -X POST localhost:3000/auth/login \
+    -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$1\",\"senha\":\"$SENHA\"}" \
+    | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p'
+}
+SENHA='sua-senha-de-demonstracao'
+TOKEN_SOL=$(login solicitante@exemplo.test)
+TOKEN_ATE=$(login atendente@exemplo.test)
+```
+
+#### Verificações de autorização
+
+```bash
+# 401: sem token
+curl -s -X PATCH localhost:3000/chamados/SEU_ID/confirmar
+
+# 403: solicitante tentando revisar
+curl -s -X PATCH localhost:3000/chamados/SEU_ID/confirmar \
+  -H "Authorization: Bearer $TOKEN_SOL"
+
+# 403: atendente tentando abrir chamado
+curl -s -X POST localhost:3000/chamados/resumir \
+  -H "Authorization: Bearer $TOKEN_ATE" \
+  -H 'Content-Type: application/json' \
+  -d '{"texto":"Não consigo emitir a segunda via do boleto no portal do aluno."}'
+
+# 401: credenciais erradas
+curl -s -X POST localhost:3000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"atendente@exemplo.test","senha":"errada"}'
+```
+
+### Testes
+
+`npm test` (Vitest): **56 testes** em 9 arquivos (52 anteriores e 4 novos em `src/auth/auth.service.spec.ts`):
+
+- login com e-mail e senha corretos (e-mail normalizado, token com `sub`);
+- senha errada recusada, sem assinar token;
+- e-mail inexistente com a mesma resposta;
+- usuário sem senha cadastrada recusado.
+
+### Limitações desta etapa
+
+- **Token no `sessionStorage`:** um ataque de XSS conseguiria lê-lo. Cookie `httpOnly` seria o próximo passo, e exigiria CORS com credenciais e proteção contra CSRF.
+- **Sem limite de tentativas de login:** nada barra tentativas repetidas de senha.
+- **Sem revogação:** **Sair** só apaga o token no navegador; um token copiado continua válido até expirar (8 horas). Não há refresh token.
+- **Segredo único:** o JWT usa um segredo compartilhado (`JWT_SECRET`); quem o conhecer assina tokens.
+- **Sem cadastro nem troca de senha:** os usuários vêm do seed de demonstração, e os dois usam a mesma senha.
+- **Consulta ao banco em toda requisição autenticada:** é o que garante que mudança de papel valha na hora, ao custo de uma leitura por chamada.
+- **Sem testes dos guards:** `UsuarioAtualGuard` e `PapeisGuard` não têm teste automatizado; os cenários de `401` e `403` foram verificados só pelos comandos acima.
+- **`ia/chat-stream` fora das rotas:** o componente antigo ainda chama `/ia/*` com `fetch` sem token. Se voltar à aplicação, precisa usar `auth.requisicao()`.
+- **URL da API fixa:** o Angular ainda aponta para `http://localhost:3000` no código, em vez de um `environment`.
+
+### Próximos passos
+
+1. Limite de tentativas de login.
+2. Testes automatizados de `UsuarioAtualGuard` e `PapeisGuard`.
+3. Dataset de avaliação do resumo (negação, texto curto, injection, dado sensível, fora de domínio), com e sem RAG, resultados salvos.
+4. Mascaramento determinístico de dados sensíveis antes de gravar e de enviar ao modelo.
+5. Análise de segurança e privacidade consolidada, e diagrama atualizado.
