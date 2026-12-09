@@ -11,6 +11,7 @@ import { UsuarioAtualGuard } from "../usuarios/usuario-atual.guard";
 import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
 import { IngestaoService } from "./ingestao.service";
 import { VetorizacaoService } from "./vetorizacao.service";
+import { ApiBearerAuth } from "@nestjs/swagger";
 
 function exigirAtendente(usuario: UsuarioAutenticado): void {
   if (usuario.papel !== PapelUsuario.ATENDENTE) {
@@ -28,17 +29,20 @@ export class RagController {
     private readonly vetorizacao: VetorizacaoService,
   ) {}
 
+  @ApiBearerAuth()
   @Post("ingestao")
   executarIngestao(@UsuarioAtual() usuario: UsuarioAutenticado) {
     exigirAtendente(usuario);
     return this.ingestao.executar();
   }
 
+  @ApiBearerAuth()
   @Get("ingestao/status")
   statusIngestao() {
     return this.ingestao.status();
   }
 
+  @ApiBearerAuth()
   @Post("vetorizacao")
   executarVetorizacao(@UsuarioAtual() usuario: UsuarioAutenticado) {
     exigirAtendente(usuario);

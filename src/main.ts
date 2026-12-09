@@ -26,6 +26,7 @@ async function bootstrap() {
     .setTitle("API - Sistema de Chamados com Resumo por IA local")
     .setDescription("API para o sistema de chamados com resumo por IA local")
     .setVersion("1.0.0")
+    .addBearerAuth()
     .build();
   const documentFactory = () => SwaggerModule.createDocument(app, config);
   SwaggerModule.setup("api", app, documentFactory());

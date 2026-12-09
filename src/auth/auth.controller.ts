@@ -11,6 +11,7 @@ import { UsuarioAtualGuard } from "../usuarios/usuario-atual.guard";
 import type { UsuarioAutenticado } from "../usuarios/usuario-autenticado";
 import { AuthService } from "./auth.service";
 import { LoginDto } from "./dto/login.dto";
+import { ApiBearerAuth } from "@nestjs/swagger";
 
 @Controller("auth")
 export class AuthController {
@@ -22,6 +23,7 @@ export class AuthController {
     return this.auth.login(dto.email, dto.senha);
   }
 
+  @ApiBearerAuth()
   @UseGuards(UsuarioAtualGuard)
   @Get("me")
   me(@UsuarioAtual() usuario: UsuarioAutenticado) {

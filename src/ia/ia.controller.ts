@@ -16,12 +16,14 @@ import { memoryStorage } from "multer";
 import { AnalisarArquivoDto } from "./dto/analisar-arquivo.dto";
 import { IaService } from "./ia.service";
 import { UsuarioAtualGuard } from "../usuarios/usuario-atual.guard";
+import { ApiBearerAuth } from "@nestjs/swagger";
 
 @UseGuards(UsuarioAtualGuard)
 @Controller("ia")
 export class IaController {
   constructor(private readonly iaService: IaService) {}
 
+  @ApiBearerAuth()
   @Post("responder")
   async responder(@Body() dto: ResponderDto) {
     const resultado = await this.iaService.responder(dto.mensagem);
@@ -36,6 +38,7 @@ export class IaController {
     };
   }
 
+  @ApiBearerAuth()
   @Post("responder-stream")
   @HttpCode(200)
   async responderStream(
@@ -84,6 +87,7 @@ export class IaController {
     }
   }
 
+  @ApiBearerAuth()
   @Post("analisar-arquivo")
   @UseInterceptors(
     FileInterceptor("arquivo", {

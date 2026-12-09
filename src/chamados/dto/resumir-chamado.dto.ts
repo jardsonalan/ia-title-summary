@@ -1,12 +1,12 @@
 import { IsOptional, IsString, MaxLength } from "class-validator";
-import { ApiProperty, ApiSchema } from "@nestjs/swagger";
+import { ApiPropertyOptional, ApiSchema } from "@nestjs/swagger";
 
 @ApiSchema({
   name: "ResumirChamadoDto",
   description: "Dados para resumir um chamado.",
 })
 export class ResumirChamadoDto {
-  @ApiProperty()
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(2000)

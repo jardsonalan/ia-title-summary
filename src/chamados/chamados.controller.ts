@@ -26,17 +26,32 @@ import { PapeisGuard } from "../auth/papeis.guard";
 import { Papeis } from "../auth/papeis.decorator";
 import { PapelUsuario } from "../generated/prisma/enums";
 import { ANEXO_LIMITE_BYTES } from "./anexo-chamado";
+import { ApiBearerAuth, ApiBody, ApiConsumes } from "@nestjs/swagger";
 
 @UseGuards(UsuarioAtualGuard, PapeisGuard)
 @Controller("chamados")
 export class ChamadosController {
   constructor(private readonly chamados: ChamadosService) {}
 
+  @ApiBearerAuth()
   @Post("classificar")
   classificar(@Body() dto: ClassificarChamadoDto) {
     return this.chamados.classificar(dto.texto);
   }
 
+  @ApiBearerAuth()
+  @ApiConsumes("multipart/form-data")
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        arquivo: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+    },
+  })
   @Papeis(PapelUsuario.SOLICITANTE)
   @Post("resumir")
   @UseInterceptors(
@@ -68,11 +83,13 @@ export class ChamadosController {
     );
   }
 
+  @ApiBearerAuth()
   @Get()
   listar(@UsuarioAtual() usuario: UsuarioAutenticado) {
     return this.chamados.listar(usuario);
   }
 
+  @ApiBearerAuth()
   @Get(":id")
   obter(
     @UsuarioAtual() usuario: UsuarioAutenticado,
@@ -81,6 +98,7 @@ export class ChamadosController {
     return this.chamados.obter(usuario, id);
   }
 
+  @ApiBearerAuth()
   @Papeis(PapelUsuario.ATENDENTE)
   @Patch(":id/confirmar")
   confirmar(
@@ -90,6 +108,7 @@ export class ChamadosController {
     return this.chamados.confirmar(usuario, id);
   }
 
+  @ApiBearerAuth()
   @Papeis(PapelUsuario.ATENDENTE)
   @Patch(":id/corrigir")
   corrigir(
@@ -100,6 +119,7 @@ export class ChamadosController {
     return this.chamados.corrigir(usuario, id, dto);
   }
 
+  @ApiBearerAuth()
   @Papeis(PapelUsuario.ATENDENTE)
   @Patch(":id/rejeitar")
   rejeitar(
